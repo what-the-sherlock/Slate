@@ -340,6 +340,69 @@ input:autofill {
   animation: sl-pop 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
+/* A lock that shakes once: "you can't open this" (landing hero, UI_DESIGN §4.0). */
+@keyframes sl-wiggle {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  20%,
+  60% {
+    transform: rotate(-14deg);
+  }
+  40%,
+  80% {
+    transform: rotate(14deg);
+  }
+}
+.sl-wiggle {
+  animation: sl-wiggle 600ms var(--sl-ease-out) 300ms both;
+}
+
+/* A slow, gentle bob for floating logos (landing connect beat and integrations marquee).
+   Stagger with a negative animation-delay so neighbours ripple out of phase. */
+@keyframes sl-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+.sl-float {
+  animation: sl-float 4s ease-in-out infinite;
+}
+.sl-marquee-wide {
+  mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sl-float {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+/* A dashed track whose dashes flow forward, like a conveyor (landing Connect card). */
+@keyframes sl-flow {
+  to {
+    stroke-dashoffset: -20;
+  }
+}
+.sl-flow {
+  animation: sl-flow 900ms linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sl-flow {
+    animation: none;
+  }
+}
+
 /* Pulse dot for live things (a chat still answering): halo scales out and fades. */
 @keyframes sl-halo {
   from {

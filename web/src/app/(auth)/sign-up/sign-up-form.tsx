@@ -87,6 +87,13 @@ export function SignUpForm() {
   const rulesMet = PASSWORD_RULES.map((r) => r.test(values.password));
   const closed = config.data?.signups_enabled === false;
 
+  // The landing page's CTA hands over the address (?email=), so it isn't typed twice. Read once,
+  // after mount, from the URL directly: no Suspense boundary needed for useSearchParams.
+  useEffect(() => {
+    const given = new URLSearchParams(window.location.search).get("email")?.trim().slice(0, 254);
+    if (given) setValues((v) => (v.email ? v : { ...v, email: given }));
+  }, []);
+
   useEffect(() => {
     inputs.current[current.id]?.focus();
   }, [current.id]);

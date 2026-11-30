@@ -625,3 +625,20 @@ A sync that the inline time limit cut off now reports `partial` ("Synced N item(
 3. UI: a ⋯ menu per row (Rename, Delete). Delete is optimistic with an 8-second "Chat deleted · Undo" toast; the delete and undo flow lives in the history panel, not the row, because the row unmounts when its chat leaves the list. Deleting a chat that is still answering is disabled.
 **Alternatives:** A hard delete behind a confirm dialog: simpler, no migration, but an extra click every time and no undo. Keeping deleted chats indefinitely ("archive"): it would contradict what the user asked for and keep private text around.
 **Consequences:** One small partial index. A deleted chat's text stays in the database for at most about 25 hours (the window plus the hourly sweep). Bulk "delete all chats" isn't offered yet.
+
+## ADR-0045: A public landing page at `/`; the product story moves there from sign-in
+**Status:** Accepted (2026-11-30, owner-requested). Amends ADR-0021's entry rule (`/` redirected to sign-in).
+**Context:** Slate had no marketing page. `/` sent visitors straight to `/sign-in`, whose "How it works" card told the product story in a 148 px strip. The owner wants a Glean-style hero: centred copy, then a large animated product walkthrough on the sign-in gradient and grain card.
+**Decision:**
+1. `/` renders the landing (`web/src/app/_landing/`) for visitors, and also while the session check runs. A signed-in account is still redirected to `/home` (or `/verify`).
+2. The walkthrough uses DOM and CSS on the existing `useClock`, with no video and no animation library (UI_DESIGN §12). It is a pretend app window on a fixed canvas, scaled to fit. A timeline of named moments drives it, along with a pointer that targets `data-demo-target` elements.
+3. The sign-in "How it works" card is removed, so the story is told once. The gradient, grain and pill-bar pieces move to `components/hero-surface.tsx`, where both pages share them.
+4. The landing has no CTA form (owner decision, 2026-11-30): only the headline and subtext, the walkthrough and the integrations strip. The way in is **Sign in** in the top bar. There is no link to the source repository. Sign-up still prefills `?email=` when given one.
+**Alternatives:**
+- A recorded video: heavy, out of date after every UI change, and nothing to show under reduced motion.
+- A server-side redirect for signed-in users in middleware: no flash of the landing, but the session lives on the API's domain and is checked client-side today (ADR-0021).
+**Consequences:**
+- A signed-in user may glimpse the landing for a moment before the redirect.
+- The demo's content is synthetic and its `@` menu is idealised (owner-approved).
+- The demo must be updated by hand if the chat UI changes significantly.
+- Later on the same day the landing grew a feature bento and a closing block, where the last CTA (an ask box) and the footer share one gradient panel (UI_DESIGN §4.0). The hero now has "Start free" and "See how it works" buttons, so item 4's "no CTA" applies to the email form only.

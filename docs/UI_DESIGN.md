@@ -381,6 +381,95 @@ This adapts Answerline's "What do clients say" answer block.
 
 Build order follows `ROADMAP.md`. Each screen lists layout, states and behaviour.
 
+### 4.0 Landing (`/`, ADR-0045)
+
+The public front door, modelled on Glean's hero. Centred copy sits on the white page; below it is a large animated product window, framed by the auth gradient and grain card (`components/hero-surface.tsx`, shared with §4.1); then an integrations strip. Code: `web/src/app/_landing/` (a private folder, not a route; `app/page.tsx` renders it). Signed-in visitors are redirected to `/home` (or `/verify`). The landing renders while the session check runs, so nobody waits on a spinner. There is no email bar and no link to the source repository (owner decision). The ways in are the hero's two CTAs and **Sign in** in the top bar.
+
+```text
+[S] Slate                                         Privacy  (Sign in)
+          Permission-aware AI search for your team's knowledge          mono 12/13, fg-muted
+                Every answer, traced to its source.                     fg clamp(36,6vw,68), 600
+     Slate connects your docs, GitHub, Slack, Gmail and Drive, …        fg-muted 16/17
+ ╭────────────── gradient + grain card (max 1240, radius 24/28) ──────────────╮
+ │   ┌ glass bezel ───────────────────────────────────────────────────────┐   │
+ │   │ ● ● ●                 slate.app/chat                               │   │
+ │   │ sidebar │ chat column                          │ sources panel     │   │
+ │   └────────────────────────────────────────────────────────────────────┘   │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+          (⏸)  Connect · Ask · Get a cited answer · Verify · Stay private
+                Works with the tools your team already uses
+   ‹fade  [Files] [GitHub] [Discord] [Gmail] [Notion] [Linear] …  fade›    endless marquee
+```
+
+- **Copy order:** what it is (headline), then what it does and for whom (subtext). Nothing else above the window.
+- **The window** is a pretend Slate app drawn on a fixed canvas and CSS-scaled to fit, so the composition is identical at every width.
+  - The canvas is 1120×680. Below 860 px it is 480×620, with no sidebar or sources panel.
+  - The canvas is `text-left`, so typing starts at the left like a real input.
+  - The glass bezel is white/20 with a backdrop blur and a white/40 ring, as in Glean.
+  - The gradient card frames the window on all sides.
+- **One story on one clock:** `useClock`, a 24.7 s loop with 50 ms ticks.
+  - Every beat is a constant in `_landing/demo/timeline.ts`; the content lives in `demo/script.ts`.
+  - A pretend pointer drives the story. Each pointer keyframe names a `data-demo-target`, which is measured in canvas pixels.
+
+| # | Beat | What happens | Teaches |
+|---|---|---|---|
+| 1 | Connect (0–3.9 s) | The product's own onboarding card, "Connect your tools", shows a grid of Google Drive · Slack · Gmail · GitHub · Files · + More, with "0 of 5 connected" and a disabled Continue. The sidebar says "No sources yet". The pointer hovers Drive, then clicks it: Connecting…, then a green "✓ Connected" pops in. The other four connect in a cascade (220 ms apart) as the count ticks up, and Continue turns solid. The pointer clicks Continue. The card folds FLIP-style (measure the target, animate a transform) into the sidebar's Sources list, or into the "N sources connected" chip on the narrow layout. The rows appear staggered and sync: a progress hairline, a count easing up, then ✓. The Slate mark glows once, then the welcome fades in. | Setup takes seconds |
+| 2 | Ask (2.9–7 s) | The pointer clicks the composer (focus ring) and the question types itself. `@` opens a source menu: Policies · #support · Finance 🔒 *No access*. The pointer picks Policies and a chip drops in. Send turns solid and presses. | Plain-language questions, scoped with @ |
+| 3 | Think (7–9.7 s) | The thinking orb appears with a shimmering "Thinking…". Steps tick in: Searching 5 sources · Checking who can see it `ACL` · Ranking passages *31 found* · Writing the answer. They fold into "Thought for 3 seconds". | Hybrid search and the permission check |
+| 4 | Answer (9.8–13.3 s) | Source avatars appear ("3 sources · 1 skipped"). The answer streams in with a caret and `[n]` badges pop in, followed by source chips and actions. | Grounded, cited answers |
+| 5 | Verify (13.3–18 s) | The pointer hovers `[2]` and the citation hover card (§3.10) opens, with the quote highlighted by a sweep. The pointer clicks, and the sources panel slides in with passage 2 highlighted. | Every claim can be checked |
+| 6 | Stay private (18–23.3 s) | A "Skipped" section shows *Finance / Q3 refunds.xlsx* struck through, with a lock that shakes once (`.sl-wiggle`). A dark toast says "Only sources you can open were used." | Safe to roll out |
+| 7 | Reset | The window fades out (500 ms) and the loop restarts empty. | — |
+
+- **Chapters:** pills under the window name the beats. The live one is tinted and has a 2 px progress bar, and clicking a pill seeks the clock there.
+- **Pausing:** a pause button stops the loop (WCAG 2.2.2). The loop also pauses offscreen and in a hidden tab. It does **not** pause on hover: the window is big, and a resting mouse would freeze the story.
+- **Reduced motion:** shows the finished frame (answer, panel, skipped source, toast) with no pointer.
+- **Accessibility:** the window is `aria-hidden`. A screen-reader sentence tells the story, and the chapter pills are real buttons.
+- **Integrations marquee** (`_landing/integrations-marquee.tsx`):
+  - It shows only connectors Slate supports: uploads plus `SYNCABLE` from `lib/connectors.ts`, with IMAP folded into Gmail. That makes 9, so the list can't drift from the product.
+  - Each item is a 36 px `LogoTile` with its name. The list is repeated 4× on a track that slides −50% over 45 s.
+  - It **never pauses, not even on hover** (owner decision). The edges fade through an 18% mask (`.sl-marquee-wide`).
+  - Subtle motion: each logo bobs 3 px over 4 s, out of phase with its neighbours. Hovering an item lifts its tile and darkens its name, while the strip keeps moving.
+  - Reduced motion: a still, wrapping row.
+  - The duplicate copies are `aria-hidden`.
+- **Honesty:** the content is illustrative and synthetic. The `@` menu is idealised: the real composer picks sources with a filter popover. The owner approved this.
+
+- **Hero CTAs:** under the subtext.
+  - **Start free →** is solid `--fg` and goes to `/sign-up`. On hover the arrow nudges; it presses at 0.98.
+  - **See how it works ↓** is `--muted` and links to `#features`, scrolling smoothly unless reduced motion is on.
+  - They enter at +220 ms and the window at +320 ms.
+
+**Features** (`_landing/features/`, after Ramp's bento):
+- **Heading:** a two-tone heading, left-aligned: "**From scattered to sure.** *Bring every source into one place, find the exact passage, and get an answer you can check.*"
+- **Grid:** 2 large cards, then 3 smaller ones.
+- **Shared surface:** every card is the same `--bg-subtle` surface with a hairline border and rounded-xl.
+  - The title is two-tone: the feature, then the benefit in `--fg-subtle`.
+  - The illustration sits on white "app surfaces".
+  - Hover lifts the art 4 px and darkens the border. There is no arrow, because there are no feature pages.
+- **Clocks:** each card has its own `useClock`, paused offscreen and in a hidden tab. Reduced motion shows the finished frame.
+- **Accessibility:** the art is `aria-hidden`, and an `sr-only` sentence says what it shows.
+- **Order is the story:** get it in, find it, narrow it, answer it, trust it. It ends on trust, which hands over to the closing CTA. The content reuses the hero demo's world (Acme's refund policy).
+
+| Card | Loop | What the illustration shows |
+|---|---|---|
+| **Connect your tools** *and Slate reads every page, thread and inbox.* (large) | 8 s, seamless | **An ingest pipeline with three labelled stages, 1 Fetch → 2 Split → 3 Index**, over a dashed track whose dashes flow forward (`.sl-flow`). It is a conveyor, not a sequence. Six documents (Drive, Slack, Gmail, GitHub, Notion, Files) are staggered evenly, and each one's position is a pure function of `(ms − offset) mod 8000`, so several are always in flight and the loop wrap is invisible. A doc card slides in ("fetching…") and glides to Split. There it peels into three passage strips with real words (chunking). The strips slide into the Index, which shows "12,480 passages" with a live dot and the six newest passages, newest on top, pushing the others down. Reduced motion freezes at 4.7 s. |
+| **Hybrid search** *finds the exact passage, not just the page.* (large) | 9 s | **Passage spotlight.** The query types quickly above a document page (Refund Policy v3), and a beam scans down it. Keyword hits light up as words (`--mark`). Meaning hits (the same idea in other words) light up as whole sentences in a soft accent tint. The paragraph with both is ringed while the rest of the page dims, then it lifts out as the result with `#1 · Passage 3 of 41 · ✓ keyword · ✓ meaning`. A legend explains the three marks. Reduced motion freezes at 6 s. |
+| **Filters** *for when you know where to look.* | 7 s | The chips Slack → Last 30 days → From Maya switch on in turn. Rows that don't match fold away (grid-rows 1fr → 0fr), and the count goes 7 → 4 → 2 → 1. |
+| **Cited answers** *you can check in one click.* | 9 s | A three-sentence answer whose [1] [2] [3] badges light up in turn. The matching passage card rises under it, with the quote swept by the highlight. |
+| **Permission-aware** *by design.* | 8 s | A sliding switch flips between Ada · Support and Ben · Finance. For the same question, the Finance sheet is used for Ben, and locked and skipped for Ada. Caption: "Checked inside the search query, not after." |
+
+**Closing block** (`_landing/closing.tsx`): the last call to action and the footer in **one** gradient and grain panel, full width (the page's 12/20 px inset, like the hero), radius 24/28. The page ends on it, with no white footer after.
+- **CTA:** "Ask your first question." with the subtext "Free, private workspace…".
+- **Ask box:** the product's own gesture as the CTA. It is a white pill (`heroSurface`) that types real example questions in turn, erases them fast and moves on: refund window → Q3 budget → onboarding checklist.
+  - The loop is `questionAt(ms)` on `useClock`, paused offscreen.
+  - Its solid brand button reads **Start free →**.
+  - The whole pill is **one link to `/sign-up`** (named "Start free"), so nobody tries to type into a fake input.
+  - Hover adds the white focus ring from the sign-in bar.
+  - Reduced motion shows the first question, still.
+- Below it: "Already have an account? **Sign in →**".
+- **Footer row:** a `white/20` hairline, then the Slate mark on the left. On the right: Privacy · Sign in · Create account and "© 2026 Slate". There is no Status link and no repository link.
+- **Wordmark:** "Slate" at `clamp(110px, 27vw, 420px)`, in solid white. It is cropped by the panel's bottom edge and `aria-hidden`.
+
 ### 4.1 Sign in, Sign up, Verify, Reset (M1; open sign-up since ADR-0021; Seekworthy hero since ADR-0017)
 
 All four screens share one frame (`web/src/app/(auth)/auth-frame.tsx`), modelled on Seekworthy's onboarding hero. **Anyone can sign up** (ADR-0021): each account gets its own private workspace, and is never asked to name it. There is no guest and no setup wizard.
@@ -398,15 +487,12 @@ All four screens share one frame (`web/src/app/(auth)/auth-frame.tsx`), modelled
 │ │        ╰──────────────────────────────────────────────╯        │ │
 │ │   ✓ Cited answers  ✓ Permission-aware  ✓ Your own workspace    │ │  white 13
 │ │                 No account? Create one free →                  │ │
-│ │     ┌──────────────────────────────────────────────────────┐   │ │
-│ │     │ How it works          Built on free-tier infrastructure│   │ │  overlaps the bottom edge
-│ │     │ 1 Connect sources │ 2 Ask a question │ 3 Check the answer│ │ │
-╰─────┴──────────────────────────────────────────────────────┴─────╯
+╰────────────────────────────────────────────────────────────────╯
 ```
 
-- **One screen, always (owner requirement).** The frame is exactly the viewport tall (`h-svh`, no page scroll at 1366×768, 1440×900, 1536×864, 1920×1080 or a phone). Spacing scales with height via `clamp()`; spare height is split 2:3 above and below the hero, so the form never floats at the top of a tall screen. The subtitle hides below 680 px tall and the card below 640 px; the form never hides. The card is ~250 px tall and runs off the panel's bottom edge, as in Seekworthy.
+- **One screen, always (owner requirement).** The frame is exactly the viewport tall (`h-svh`, no page scroll at 1366×768, 1440×900, 1536×864, 1920×1080 or a phone). Spacing scales with height via `clamp()`; spare height is split 2:3 above and below the hero, so the form never floats at the top of a tall screen. The subtitle hides below 680 px tall; the form never hides.
 - **Panel (`GrainPanel`):** inset 12 px (20 from `sm`), radius 24 (28). Background: an 8% white radial wash top-left over `linear-gradient(180deg, --hero-deep 0%, --hero-mid 55%, --hero-light 100%)` (`#3050F0` → `#4260F1` → `#8396F6`). **Grain:** Seekworthy's `noise.png` (an opaque mid-grey tile) at 160 px with `mix-blend-overlay`, in two layers: the base at `--grain-base` 0.45, and a second, offset copy at `--grain-boost` 0.4 masked to fade out from top to bottom. Overlay grain is ~2.5× weaker on dark blue than on light, so the second layer makes the texture read evenly from top to bottom. Mid-grey averages to no change under overlay, so the average colour and contrast are unaffected. **Contrast:** white on `--hero-mid` is 5.05:1 and on `--hero-deep` 5.95:1; no white text may sit below the 55% stop.
-- **Entrance:** headline, then subtitle (+80 ms), then form (+160 ms), each fading up 8 px; the card slides up 24 px (+320 ms). Off under reduced motion.
+- **Entrance:** headline, then subtitle (+80 ms), then form (+160 ms), each fading up 8 px. Off under reduced motion.
 - **Sign-in bar:** a white `rounded-2xl` pill with a white ring and a deep blue shadow; on focus the ring widens to 4 px of white/45. Inside: a 20 px `mail` icon, a 16 px input, and Continue. **Continue is tinted (`--accent-subtle`) until the email looks valid, then solid `--accent` with a glow** (`data-state="idle|ready"`). It still submits while tinted, so an invalid email gets a message, never a dead button. On phones its label is visually hidden and the arrow remains.
 - **Two steps, one `<form>`:** after Continue the pill grows into a white card (fade + scale from 0.98): the email read-only with "Change", the password (autofocused) with "Forgot password?" beside its label, and a full-width "Sign in". An unverified account goes to Verify after signing in. The email input stays mounted (`autocomplete="username"`), and the password uses `current-password`. A failed login always says "Email or password is incorrect." (`SECURITY.md`).
 - **Below the bar:** an email-format error replaces the trust row as a white pill (`role=alert`). Otherwise the trust row reads "Cited answers · Permission-aware · Your own private workspace". Then "No account? **Create one free →**" (to Sign up).
@@ -415,15 +501,7 @@ All four screens share one frame (`web/src/app/(auth)/auth-frame.tsx`), modelled
 - **Verify** (`/verify`): "Check your inbox." The pill bar takes the 6-digit code (`inputMode=numeric`, `autocomplete=one-time-code`, mono with wide tracking); "Sent to *email*" above, "The code expires 15 minutes after it was sent." below. Then "Send a new code" (needs a fresh bot check) and "Use a different account" (signs out). The app shell sends any unverified account here.
 - **Forgot password** (`/forgot-password`): a white card asks for the email (prefilled from sign-in), then for the code and a new password with the live rules. The request step always says "If *email* has an account, we sent it a code", so it can't be used to find accounts. Success goes to Sign in with `?reason=reset`.
 
-**How it works** (`(auth)/how-it-works/`): a white card, `rounded-t-2xl`, max 1060 px, with an upward shadow and a 48 px header ("How it works" / "Built on free-tier infrastructure"). Three columns. Each has a real `h3`, a screen-reader-only sentence and an `aria-hidden` illustration of fixed height (148 px; no layout shift). The columns tell **one story on one clock** (`useClock`, 18 s loop, 50 ms ticks; every beat is a constant in `how-it-works/timeline.ts`): sources are connected → someone asks with @ → Slate thinks → a cited answer streams in.
-
-1. **Connect anything:** an infinite marquee of integration logos in two rows scrolling in opposite directions (40 s and 48 s), edges faded with a mask. Each track holds its list twice and slides by −50%, so the wrap has no seam. Hovering pauses it. Under it, the tagline **"One search box for {tool}"**: the tool name rolls up every 1.5 s in `--accent` (hovering a logo locks it to that tool), then "N tools and counting". The logos are every Simple Icons connector that's plausible for Slate (owner's choice: no Live/Soon labels). Not shown: Slack and Microsoft (not in Simple Icons, never approximated), GitBook and Intercom (too pale on white).
-2. **Ask with @:** a mini composer (placeholder "Ask anything", paperclip, mic, an Enter key in a tinted square). The question types itself out, then "@" opens a source menu: Handbook.pdf · #hr-policies · **Exec notes 🔒 "No access"** (greyed). A pretend pointer glides to Handbook.pdf, highlights and clicks it, and a mono source chip drops in. The Enter key turns solid and pulses, then the question becomes a sent message bubble. Below it, the **thinking orb** (`ThinkingOrb` 20, `searching`) with "Thinking…", and steps appearing one by one along a left rule: Reading Handbook.pdf · Checking who can see it · Ranking passages *24 found* · Writing the answer. When done, the header becomes "Thought for 3 seconds ⌃".
-3. **Get a cited answer:** three overlapping source avatars with "3 sources" slide in, the answer streams word by word with a block caret ("New parents get **16 weeks** of paid leave…"), then an inline mono source chip pops in with a slight overshoot, followed by the actions row (copy, retry, 👍, 👎) and a follow-up ("↳ How do I request it?"). **Hovering the chip** opens a preview of the cited passage (Handbook.pdf · p. 4) with the `.sl-sweep` highlight.
-
-**Phones (< md):** one column at a time. The header shows 1 · 2 · 3 tabs (`aria-pressed`) that follow the story; tapping one jumps the clock to that column's scene (under reduced motion, it just switches column).
-
-Loop rules (`lib/motion.ts`): the whole card pauses while hovered or focused, while offscreen and in a hidden tab. Under reduced motion every column shows its finished frame. No animation library is used; the orb is the one package (§5).
+**No product story here (ADR-0045).** The animated "How it works" card moved to the landing page (§4.0) as the hero walkthrough, so the auth screens are the form only and the story is told once.
 
 ### 4.2 App shell
 
