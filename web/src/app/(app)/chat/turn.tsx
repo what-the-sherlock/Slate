@@ -27,6 +27,8 @@ import { answerWithFootnotes, isBusy, type SourceOut, type Turn } from "@/lib/ch
 import { retryIn } from "@/lib/chat-errors";
 import { useSmoothText } from "@/lib/use-smooth-text";
 import { cn } from "@/lib/utils";
+import { AgentPanel } from "./actions/agent-panel";
+import type { ChoiceAnswer } from "./actions/choice-card";
 import { AnswerMarkdown } from "./markdown";
 import { ThinkingStatus } from "./thinking-status";
 
@@ -38,6 +40,9 @@ export interface TurnActions {
   onEdit: (turn: Turn, question: string) => void;
   onRephrase: (question: string) => void;
   onClearFilters?: () => void;
+  /** Agent turns (ADR-0046): the chat's session, and how a ChoiceCard answer is sent. */
+  sessionId?: string | null;
+  onAnswer?: (answer: ChoiceAnswer) => void;
 }
 
 /** One exchange: the question bubble, then the answer (UI_DESIGN §4.3). */
@@ -187,7 +192,7 @@ function AssistantMessage({
         {turn.stage === "searching" ? "Thinking" : turn.stage === "reading" ? `Reading ${turn.sources.length} sources` : turn.stage === "done" ? "Answer ready" : ""}
       </div>
 
-      {(turn.stage === "searching" || turn.stage === "reading") && !turn.text ? <ThinkingStatus turn={turn} /> : null}
+      {(turn.stage === "searching" || turn.stage === "reading") && !turn.text && !turn.steps?.length ? <ThinkingStatus turn={turn} /> : null}
 
       {general ? <GeneralLabel /> : null}
 
@@ -198,6 +203,17 @@ function AssistantMessage({
           <AnswerMarkdown text={text} cited={turn.cited} sources={turn.sources} streaming={streaming} onCite={onCite} />
           {streaming ? <span className="sl-caret" aria-hidden="true" /> : null}
         </div>
+      ) : null}
+
+      {mode === "agent" || turn.steps?.length || turn.actionIds?.length || turn.questionIds?.length ? (
+        <AgentPanel
+          turn={turn}
+          sessionId={actions.sessionId ?? null}
+          isLast={isLast}
+          threadBusy={threadBusy}
+          onAnswer={(a) => actions.onAnswer?.(a)}
+          onRevise={actions.onRephrase}
+        />
       ) : null}
 
       {turn.stage === "done" && !abstained ? <Notices notices={turn.done?.notices ?? []} /> : null}

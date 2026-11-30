@@ -15,7 +15,7 @@ Rules:
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from uuid import UUID
 
@@ -23,6 +23,7 @@ import structlog
 
 from core.domain.auth import Identity, Role
 from core.domain.errors import (
+    NeedsCapability,
     NotFound,
     PermissionDenied,
     RateLimited,
@@ -30,7 +31,7 @@ from core.domain.errors import (
     UpstreamUnavailable,
     ValidationFailed,
 )
-from core.domain.ids import SourceId
+from core.domain.ids import SourceId, UserId, WorkspaceId
 from core.domain.integrations import (
     REFRESH_LEASE,
     REGISTRY,
@@ -45,7 +46,9 @@ from core.domain.integrations import (
     authorize_url,
     code_challenge,
     connection_state,
+    consent_spec,
     derive_verifier,
+    has_capability,
     needs_refresh,
     new_nonce,
 )
@@ -172,15 +175,26 @@ class IntegrationService:
 
     # ------------------------------------------------------------ connect
 
-    async def start(self, identity: Identity, provider_id: str) -> str:
-        """The provider's sign-in URL for this user. Raises NotFound (unknown provider),
-        PermissionDenied, ValidationFailed (not connectable here) or RateLimited."""
+    async def start(
+        self, identity: Identity, provider_id: str, capability: str | None = None
+    ) -> str:
+        """The provider's sign-in URL for this user. With ``capability`` (ADR-0046) it asks
+        for that write permission on top of what the user already granted. Raises NotFound
+        (unknown provider or capability), PermissionDenied, ValidationFailed (not
+        connectable here) or RateLimited."""
         spec, oauth, client, redirect = self._connectable(identity, provider_id)
+        if capability is not None:
+            oauth = await self._with_capability(identity, spec, oauth, capability)
         if not await self._limiter.try_spend(f"connect:{identity.user_id}", 1, CONNECT_LIMIT):
             raise RateLimited("Too many sign-ins. Try again in a while.", retry_after_s=3600)
         nonce = new_nonce()
+        claims: dict[str, object] = {
+            "u": str(identity.user_id), "w": str(identity.workspace_id), "p": spec.id, "n": nonce
+        }  # fmt: skip
+        if capability is not None:
+            claims["c"] = capability
         state = sign(
-            {"u": str(identity.user_id), "w": str(identity.workspace_id), "p": spec.id, "n": nonce},
+            claims,
             secret=self._secret,
             purpose=STATE_PURPOSE,
             expires_at=self._clock.now() + STATE_TTL,
@@ -216,7 +230,12 @@ class IntegrationService:
         if not isinstance(nonce, str) or not nonce:
             raise ValidationFailed(EXPIRED)
         verifier = derive_verifier(self._secret, nonce) if oauth.pkce else None
+        capability = claims.get("c")
+        if isinstance(capability, str):
+            oauth = await self._with_capability(identity, spec, oauth, capability)
         tokens, account = await self._oauth.exchange(oauth, client, code, verifier, redirect)
+        if not tokens.scopes and isinstance(capability, str):
+            tokens = replace(tokens, scopes=oauth.scopes)  # the provider didn't list them
         await self._check_grant(spec, oauth, client, tokens)
         connection = await self._connections.save(
             identity.workspace_id, identity.user_id, spec.id, account, tokens
@@ -267,7 +286,41 @@ class IntegrationService:
         await self._connections.delete(identity.workspace_id, identity.user_id, connection.id)
         log.info("integration.disconnected", provider=spec.id, connection_id=str(connection.id))
 
+    async def _with_capability(
+        self, identity: Identity, spec: ProviderSpec, oauth: OAuthSpec, capability: str
+    ) -> OAuthSpec:
+        cap = spec.capabilities.get(capability)
+        if cap is None:
+            raise NotFound(f"{spec.name} has no permission called {capability[:40]!r}.")
+        mine = await self._connections.list_for_user(identity.workspace_id, identity.user_id)
+        granted = [s for c in mine if c.provider == spec.id for s in c.scopes]
+        return consent_spec(oauth, granted, cap)
+
     # ------------------------------------------------------------ use
+
+    async def connection_for(
+        self, ws: WorkspaceId, user: UserId, provider: str, capability: str
+    ) -> UUID:
+        """The user's connection to ``provider`` that may do ``capability`` (ADR-0046);
+        ``"read"`` means any live connection (the agent's read-only lookups).
+        NotFound: not connected. ReconnectRequired: signed out. NeedsCapability: connected
+        read-only, so the action card offers to grant it."""
+        spec = self._spec(provider)
+        own = [c for c in await self._connections.list_for_user(ws, user) if c.provider == provider]
+        if not own:
+            raise NotFound(f"Connect {spec.name} first.")
+        live = [c for c in own if c.status is ConnectionStatus.CONNECTED]
+        if not live:
+            raise ReconnectRequired(f"Sign in to {spec.name} again.", connector=spec.id)
+        for c in sorted(live, key=lambda c: c.created_at):
+            if capability == "read" or has_capability(spec, c.scopes, capability):
+                return c.id
+        cap = spec.capabilities.get(capability)
+        label = cap.label if cap else capability
+        raise NeedsCapability(
+            f"Slate can read {spec.name} but can't {label} yet.",
+            connector=spec.id, capability=capability,
+        )  # fmt: skip
 
     async def access_token(self, connection_id: UUID) -> str:
         """A usable access token for this connection, refreshed if it is about to expire.

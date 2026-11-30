@@ -19,7 +19,8 @@ from core.domain.documents import (
     SearchFilters,
     Vector,
 )
-from core.domain.ids import ChunkId, DocumentId, GenerationId, SourceId, WorkspaceId
+from core.domain.ids import ChunkId, DocumentId, GenerationId, SourceId, UserId, WorkspaceId
+from core.domain.issues import IssueFacts, IssueFilters
 from core.domain.principals import Principals
 
 
@@ -167,6 +168,14 @@ class SearchIndex(Protocol):
     ) -> list[tuple[DocumentId, DocumentId]]:
         """(child id, parent id) for these documents' indexed attachments the caller may
         see (ADR-0043)."""
+        ...
+
+    async def issue_facts(
+        self, ws: WorkspaceId, principals: Principals, user: UserId, f: IssueFilters, k: int
+    ) -> IssueFacts:
+        """Linear documents matching these structured facts: the first ``k`` (as their first
+        chunk) and the exact total, under the same visibility rule (ADR-0047). ``mine``
+        means the sources ``user`` connected themself."""
         ...
 
     async def chunks_by_id(

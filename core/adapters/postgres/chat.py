@@ -52,7 +52,7 @@ _MESSAGES = (
 
 
 def _mode(raw: object) -> AnswerMode:
-    return raw if raw in ("general", "chat") else "grounded"
+    return raw if raw in ("general", "chat", "agent") else "grounded"
 
 
 def _followups(raw: object) -> tuple[str, ...]:

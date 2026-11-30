@@ -42,6 +42,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from decimal import Decimal
 from typing import Protocol
+from uuid import UUID
 
 import structlog
 
@@ -87,6 +88,7 @@ from core.domain.errors import (
     ValidationFailed,
 )
 from core.domain.ids import ChatSessionId, ChunkId, DocumentId, MessageId, WorkspaceId
+from core.domain.issues import facts_line, issue_filters, none_match
 from core.domain.planner import (
     CONNECTORS_BY_KIND,
     QueryPlan,
@@ -181,7 +183,58 @@ class Done:
     followups: tuple[str, ...] = ()  # suggested next questions, grounded answers only (P2-1)
 
 
-AnswerEvent = Meta | SourcesFound | Token | Cited | Done
+@dataclass(frozen=True, slots=True)
+class Step:
+    """An agent step (ADR-0046): one human sentence, never raw tool output."""
+
+    n: int
+    tool: str
+    summary: str
+
+
+@dataclass(frozen=True, slots=True)
+class Proposed:
+    """The agent prepared an action; the client fetches and shows its card."""
+
+    action_id: UUID
+    plan_id: UUID
+    kind: str
+
+
+@dataclass(frozen=True, slots=True)
+class Asked:
+    """The agent asks the user to choose before it continues (the ChoiceCard)."""
+
+    question_id: UUID
+    plan_id: UUID
+    prompt: str
+    options: tuple[tuple[str, str, str], ...]  # (id, label, detail)
+    allow_custom: bool
+
+
+AnswerEvent = Meta | SourcesFound | Token | Cited | Done | Step | Proposed | Asked
+
+
+@dataclass(frozen=True, slots=True)
+class Handover:
+    """The agent had nothing to prepare: answer the question normally instead."""
+
+
+class Agent(Protocol):
+    """Handles requests that ask Slate to do something (ADR-0046, ``AgentService``)."""
+
+    def run(
+        self,
+        identity: Identity,
+        session_id: ChatSessionId,
+        user_message: MessageId,
+        question: str,
+        history: Sequence[ChatMessage],
+        *,
+        now: datetime,
+        zone_name: str,
+        answering: UUID | None = None,
+    ) -> AsyncIterator[AnswerEvent | Handover]: ...
 
 
 class Freshness(Protocol):
@@ -213,7 +266,9 @@ class AnswerService:
         attachments: AttachmentReader | None = None,
         attachment_jobs: AttachmentJobs | None = None,
         trigger: WorkerTrigger | None = None,
+        agent: Agent | None = None,
     ) -> None:
+        self._agent = agent  # ADR-0046: None keeps every turn on the answer path
         # ADR-0043: each is optional; without one, that step is skipped (never an error).
         self._freshness = freshness
         self._attachments = attachments
@@ -276,6 +331,7 @@ class AnswerService:
         *,
         replace_from: MessageId | None = None,
         timezone: str | None = None,
+        answering: UUID | None = None,
     ) -> AsyncIterator[AnswerEvent]:
         """Call ``prepare`` first. Yields Meta, SourcesFound, Token/Cited..., Done.
 
@@ -294,7 +350,21 @@ class AnswerService:
         )
         history, anchor = await self._history(identity, sid, exclude=user_msg)
 
-        if is_small_talk(question):
+        handed_over = False
+        if self._agent is not None and answering is not None:
+            # The user answered the agent's question: the agent continues (ADR-0046).
+            async for ev in self._agent.run(
+                identity, sid, user_msg, question, history, now=now, zone_name=str(zone),
+                answering=answering,
+            ):  # fmt: skip
+                if isinstance(ev, Handover):
+                    handed_over = True
+                    break
+                yield ev
+            if not handed_over:
+                return
+
+        if is_small_talk(question) and not handed_over:
             yield Meta(sid, user_msg, question)
             log.info("answer.routed", mode="chat")
             async for ev in self._unsourced(
@@ -304,10 +374,42 @@ class AnswerService:
             return
 
         plan = await self._plan(identity, question, history, now)
+        if plan.intent == "act" and self._agent is not None and not handed_over:
+            log.info("answer.routed", mode="agent")
+            async for ev in self._agent.run(
+                identity, sid, user_msg, question, history, now=now, zone_name=str(zone)
+            ):
+                if isinstance(ev, Handover):
+                    handed_over = True
+                    break
+                yield ev
+            if not handed_over:
+                return
         queries = search_queries(plan, question, first_turn=not history)
-        yield Meta(sid, user_msg, queries[0], plan)
+        if not handed_over:  # the agent already sent it
+            yield Meta(sid, user_msg, queries[0], plan)
 
-        fresh = await self._freshen(identity, plan, now, zone)
+        # Structured Linear questions (ADR-0047). The planner's person and dates mean the
+        # author and the last update, which is not what "assigned to" or "due" ask.
+        wanted = issue_filters(question, now.date())
+        if wanted is None and history:
+            wanted = issue_filters(queries[0], now.date())  # a follow-up, made standalone
+        if wanted is not None:
+            plan = replace(
+                plan, person=None, sender=None, after=None, before=None, direction=None,
+                since_hours=None,
+            )  # fmt: skip
+        fresh = await self._freshen(
+            identity, plan, now, zone, force=("linear",) if wanted is not None else ()
+        )
+        facts = await self._search.issue_facts(identity, wanted) if wanted is not None else None
+        if wanted is not None and facts is not None and facts.indexed and not facts.total:
+            log.info("answer.facts", total=0, definite=wanted.definite)
+            if wanted.definite:
+                reply = none_match(wanted)
+                yield Token(reply)
+                yield await self._say(identity, sid, user_msg, reply, started, notices=fresh)
+                return
         user_filters = filters or SearchFilters()
         results, matched = await self._retrieve(
             identity, queries, user_filters, plan, zone, anchor=anchor, now=now
@@ -318,7 +420,13 @@ class AnswerService:
         hits = (
             list(results.hits[:MAX_SOURCES]) if narrowed else diversify(results.hits, MAX_SOURCES)
         )
-        if self._reranker is not None and plan.intent == "lookup":
+        if wanted is not None and facts is not None and facts.total:
+            log.info("answer.facts", total=facts.total, shown=len(facts.hits))
+            lead = [FusedHit(c, c.score, {}) for c in facts.hits]
+            ids = {h.chunk_id for h in lead}
+            others = [] if wanted.explicit else [h for h in hits if h.chunk_id not in ids]
+            hits = [*lead, *others][:MAX_SOURCES]
+        elif self._reranker is not None and plan.intent == "lookup":
             # Recent and summary questions are about dates, not relevance: no selection.
             hits = await self._select(identity, queries[0], results.hits) or hits
         passages = await self._assemble(identity, hits)
@@ -331,7 +439,8 @@ class AnswerService:
         # with the recent lane, any document found is the evidence (ADR-0031).
         # The plan's own filters (sent, a person, the last hours) matching is evidence too:
         # an email whose only text is "Test" resembles no question (ADR-0043).
-        best = None if plan.wants_recent or matched else results.best_similarity
+        asked_for = matched or bool(facts and facts.total) or "linear" in plan.kinds
+        best = None if plan.wants_recent or asked_for else results.best_similarity
         if should_abstain_before_model(bool(passages), best, min_similarity=self._min_similarity):
             # Nothing relevant: the model may still answer a general question, without
             # sources; a question about the user's own data still abstains (ADR-0025).
@@ -344,7 +453,12 @@ class AnswerService:
             return
 
         yield SourcesFound(sources)
-        messages = build_messages(question, sources, history, now=now)
+        counted: str | None = None
+        if wanted is not None and facts is not None and facts.total:
+            found = {c.document_id for c in facts.hits}
+            shown = len({s.passage.document_id for s in sources} & found)
+            counted = facts_line(wanted, facts, shown)
+        messages = build_messages(question, sources, history, now=now, facts=counted)
         tokens_in = sum(self._tokenizer.count(m.content) for m in messages)
         # The real request size, not the pre-flight guess (security review).
         await self._check_budget(identity, _price(self._model.model, tokens_in, ANSWER_MAX_TOKENS))
@@ -712,13 +826,30 @@ class AnswerService:
             passages.append(_passage(c, "\n\n".join(texts)))
         return passages
 
+    async def _say(
+        self, identity: Identity, sid: ChatSessionId, user_msg: MessageId, text: str,
+        started: float, *, notices: tuple[str, ...],
+    ) -> Done:  # fmt: skip
+        """A server-written answer (no model call): stored, uncited, shown with notices."""
+        latency = _ms(started)
+        msg_id = await self._chats.add_message(
+            identity.workspace_id, identity.user_id, sid,
+            NewMessage(
+                Role.ASSISTANT, text, parent_id=user_msg, usage={"mode": "grounded"},
+                latency_ms=latency,
+            ),
+        )  # fmt: skip
+        return Done(msg_id, False, None, latency, notices=notices)
+
     async def _freshen(
-        self, identity: Identity, plan: QueryPlan, now: datetime, zone: tzinfo
-    ) -> tuple[str, ...]:
-        """Sync the sources a question about the last hours depends on (ADR-0043)."""
-        if self._freshness is None or not touches_last_hours(plan, now):
+        self, identity: Identity, plan: QueryPlan, now: datetime, zone: tzinfo,
+        *, force: tuple[str, ...] = (),
+    ) -> tuple[str, ...]:  # fmt: skip
+        """Sync the sources a question about the last hours, or about an issue's current
+        state (``force``), depends on (ADR-0043, ADR-0047)."""
+        if self._freshness is None or not (force or touches_last_hours(plan, now)):
             return ()
-        connectors = freshness_connectors(plan)
+        connectors = force or freshness_connectors(plan)
         if not connectors:
             return ()
         try:
@@ -867,6 +998,15 @@ class AnswerService:
                 cost_usd=_price(usage.model, usage.tokens_in, usage.tokens_out),
             )
         )
+
+
+def chat_price(model: str, tokens_in: int, tokens_out: int) -> Decimal:
+    """USD for one chat call (unknown models priced high: fail safe)."""
+    return _price(model, tokens_in, tokens_out)
+
+
+def owner_at_home(identity: Identity) -> bool:
+    return _owner_at_home(identity)
 
 
 def _price(model: str, tokens_in: int, tokens_out: int) -> Decimal:

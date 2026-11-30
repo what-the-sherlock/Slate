@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  saveReturn,
+  takeReturn,
   accountSummary,
   brandKey,
   filterIntegrations,
@@ -110,5 +112,23 @@ describe("callback", () => {
     expect(peekPending(storage)).toBeNull();
     storage.setItem("slate.integrations.pending", JSON.stringify({ provider: "linear", at: Date.now() - 11 * 60_000 }));
     expect(peekPending(storage)).toBeNull();
+  });
+});
+
+describe("return after a permission grant (ADR-0046)", () => {
+  it("returns once, and only to a same-origin path", () => {
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    } as unknown as Storage;
+    saveReturn("/chat?c=abc", storage);
+    expect(takeReturn(storage)).toBe("/chat?c=abc");
+    expect(takeReturn(storage)).toBeNull();
+    saveReturn("https://evil.test/x", storage);
+    expect(takeReturn(storage)).toBeNull();
+    saveReturn("//evil.test/x", storage);
+    expect(takeReturn(storage)).toBeNull();
   });
 });

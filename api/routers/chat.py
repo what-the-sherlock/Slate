@@ -31,8 +31,12 @@ from api.schemas.chat import (
     FeedbackBody,
     MessageOut,
     MetaEvent,
+    ProposalEvent,
+    QuestionEvent,
+    QuestionOptionOut,
     RenameChatBody,
     SourcesEvent,
+    StepEvent,
     TokenEvent,
 )
 from api.security import CurrentIdentity, MutatingIdentity
@@ -41,7 +45,18 @@ from core.domain.documents import SearchFilters
 from core.domain.errors import AppError, UpstreamUnavailable
 from core.domain.ids import ChatSessionId, MessageId, SourceId
 from core.ports.chat import Citation
-from core.services.answer import AnswerEvent, AnswerService, Cited, Done, Meta, SourcesFound, Token
+from core.services.answer import (
+    AnswerEvent,
+    AnswerService,
+    Asked,
+    Cited,
+    Done,
+    Meta,
+    Proposed,
+    SourcesFound,
+    Step,
+    Token,
+)
 from core.services.chats import ChatHistory
 
 router = APIRouter(tags=["chat"])
@@ -112,6 +127,18 @@ def _sse(event: AnswerEvent) -> dict[str, str]:
                 followups=list(event.followups),
             )
             name = "done"
+        case Step():
+            body, name = StepEvent(n=event.n, tool=event.tool, summary=event.summary), "step"
+        case Proposed():
+            body = ProposalEvent(action_id=event.action_id, plan_id=event.plan_id, kind=event.kind)
+            name = "proposal"
+        case Asked():
+            body = QuestionEvent(
+                question_id=event.question_id, plan_id=event.plan_id, prompt=event.prompt,
+                options=[QuestionOptionOut(id=i, label=lb, detail=d) for i, lb, d in event.options],
+                allow_custom=event.allow_custom,
+            )  # fmt: skip
+            name = "question"
     return {"event": name, "data": body.model_dump_json()}
 
 
@@ -142,8 +169,13 @@ def _error_event(exc: Exception, request_id: str | None) -> dict[str, str]:
     },
 )
 async def chat(
-    body: ChatBody, request: Request, identity: MutatingIdentity, answers: Answers
-) -> EventSourceResponse:
+    body: ChatBody, request: Request, identity: MutatingIdentity, answers: Answers,
+    container: Annotated[Container, Depends(get_container)],
+) -> EventSourceResponse:  # fmt: skip
+    if body.answers_question is not None:
+        if container.agent_actions is None:
+            raise UpstreamUnavailable("Actions aren't configured on this server.")
+        await container.agent_actions.answered(identity, body.answers_question)
     replace_from = MessageId(body.replace_from) if body.replace_from else None
     question, session = await answers.prepare(
         identity,
@@ -167,6 +199,7 @@ async def chat(
                 filters,
                 replace_from=replace_from,
                 timezone=body.timezone,
+                answering=body.answers_question,
             ):
                 yield _sse(event)
         except Exception as exc:  # the stream has started: report in-band, never crash

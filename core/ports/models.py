@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from core.domain.agent import AgentMessage, ToolSpec, ToolTurn
 from core.domain.chat import ChatDelta, ChatMessage, Usage
 from core.domain.documents import Vector
 
@@ -42,4 +43,18 @@ class ChatModel(Protocol):
         self, messages: Sequence[ChatMessage], *, max_tokens: int
     ) -> AsyncIterator[ChatDelta | Usage]:
         """Yield text deltas, then exactly one Usage as the final item."""
+        ...
+
+
+class ToolModel(Protocol):
+    """A model that may call tools (ADR-0046). Not streamed: each step is one request."""
+
+    @property
+    def model(self) -> str: ...
+
+    async def complete(
+        self, messages: Sequence[AgentMessage], tools: Sequence[ToolSpec], *, max_tokens: int
+    ) -> tuple[ToolTurn, Usage]:
+        """The model's next step: tool calls, or final text. Raises UpstreamUnavailable,
+        RateLimited."""
         ...

@@ -75,3 +75,16 @@ Slate indexes public channels the person has joined, one document per channel pe
 2. Open **Integrations**: each provider you configured shows **+ Connect**. Ones without keys show "Not set up".
 3. Connect one, and you return to Integrations with "Connected …". Open **Manage**: the account shows "First sync queued", then a count.
 4. Ask a question in Chat about something in it, for example "what did Priya email me last week?" or "what's on my calendar next week?".
+
+## Write permissions (ADR-0046, optional)
+
+Reading works without these. Slate asks for one only when you press **Allow** on an action card.
+
+| App | Scope to allow | For |
+| --- | --- | --- |
+| Linear | `issues:create`, `comments:create` | creating issues, commenting |
+| Linear | `write` | updating issues |
+| Google | `.../auth/gmail.compose` (restricted) | saving and sending drafts |
+| Google | `.../auth/calendar.events` (sensitive) | creating, moving and cancelling events |
+
+Add the Google scopes to the consent screen first. **Check once on a test account:** save a draft from Slate, open it in Gmail, choose *Show original*, and confirm the Message-ID starts with `<slate-`. If Gmail replaced it, a lost reply can't be matched to its draft: tell the developer before relying on drafts.

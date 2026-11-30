@@ -72,6 +72,17 @@ SELECT e.stage, left(e.message, 160) AS message, count(*) AS n
 FROM ingestion_errors e JOIN ingestion_runs r ON r.id = e.run_id
 WHERE r.source_id = :s GROUP BY e.stage, left(e.message, 160) ORDER BY n DESC LIMIT 5
 """
+# Linear (ADR-0047): can structured questions be answered? Counts only, no titles or names.
+_LINEAR = """
+SELECT count(*) AS docs, count(*) FILTER (WHERE d.metadata ? 'facts') AS with_facts,
+       count(*) FILTER (WHERE d.metadata #>> '{facts,type}' = 'project') AS projects,
+       count(*) FILTER (WHERE d.metadata #>> '{facts,state_type}'
+                        IN ('triage', 'backlog', 'unstarted', 'started')
+                        AND d.metadata #>> '{facts,type}' = 'issue') AS open_issues,
+       count(*) FILTER (WHERE d.metadata #>> '{facts,mine}' = 'true') AS mine,
+       min(d.source_updated_at) AS oldest
+FROM documents d WHERE d.source_id = :s AND d.deleted_at IS NULL
+"""
 # Per job kind: is anything handling it? The worker drains every runnable job each run.
 _WORKER = """
 SELECT kind,
@@ -197,6 +208,15 @@ async def run(connector: str | None) -> None:
                     f" last_synced={src.last_synced_at} checkpoint={src.has_checkpoint}"
                     + (f" connection={src.connection_status}" if src.connection_status else "")
                 )
+                if src.connector == "linear":
+                    fx = (await conn.execute(text(_LINEAR), {"s": src.id})).one()
+                    print(
+                        f"   linear docs={fx.docs} with_facts={fx.with_facts}"
+                        f" open_issues={fx.open_issues} mine={fx.mine} projects={fx.projects}"
+                        f" oldest={fx.oldest}"
+                    )
+                    if fx.docs and fx.with_facts < fx.docs:
+                        print("   -> Some items have no facts yet: run one full sync.")
                 for r in runs:
                     print(
                         f"   run  {r.kind:<11} {r.status:<9} seen={r.docs_seen}"

@@ -33,6 +33,8 @@ export interface AskOptions {
   sourceIds?: string[];
   updatedAfter?: string;
   author?: string;
+  /** This message answers the agent's question (ADR-0046): the agent continues. */
+  answersQuestion?: string;
   /** Regenerate / edit / retry: this turn and every later one are replaced. */
   replace?: Turn;
   /** A new chat got its session id (update the URL, add it to the history list). */
@@ -135,7 +137,7 @@ export function createChatStore({ stream = streamChat, now = Date.now, newKey = 
 
     try {
       await stream(
-        { question: q, session_id: thread.sessionId, source_ids: opts.sourceIds ?? [], updated_after: opts.updatedAfter ?? null, author: opts.author || null, replace_from: replaceFrom ?? null, timezone: browserTimeZone() },
+        { question: q, session_id: thread.sessionId, source_ids: opts.sourceIds ?? [], updated_after: opts.updatedAfter ?? null, author: opts.author || null, replace_from: replaceFrom ?? null, timezone: browserTimeZone(), answers_question: opts.answersQuestion ?? null },
         (event) => {
           if (event.type === "meta") {
             gotMeta = true;

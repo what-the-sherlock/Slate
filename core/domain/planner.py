@@ -34,11 +34,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from core.domain.agent import asks_for_action
 from core.domain.chat import ChatMessage, Role
 from core.domain.documents import SearchFilters
 from core.domain.search import MAX_QUERY_CHARS
 
-Intent = Literal["lookup", "recent", "summary"]
+Intent = Literal["lookup", "recent", "summary", "act"]
 SourceKind = Literal[
     "email", "github", "discord", "file", "notion", "linear", "calendar", "drive", "slack"
 ]
@@ -317,7 +318,7 @@ def parse_plan(
     )
     return QueryPlan(
         queries=tuple(dict.fromkeys(raw.queries))[:MAX_QUERIES],
-        intent=raw.intent,
+        intent=raw.intent if raw.intent != "act" or asks_for_action(question) else "lookup",
         after=after,
         before=before,
         kinds=tuple(k for k in dict.fromkeys(raw.sources) if names_kind(question, k)),

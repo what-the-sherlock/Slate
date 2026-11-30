@@ -14,6 +14,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 
 from core.adapters.factories import (
+    action_service,
     answer_service,
     auth_service,
     connected_sources,
@@ -47,7 +48,8 @@ from core.config import Settings, get_settings
 from core.domain.integrations import provider
 from core.ports.chat import ChatStore
 from core.ports.jobs import WorkerTrigger
-from core.ports.system import HealthProbe
+from core.ports.system import Clock, HealthProbe
+from core.services.actions import ActionService
 from core.services.admin import AdminService
 from core.services.answer import AnswerService
 from core.services.auth import AuthService
@@ -93,6 +95,8 @@ class Container:
     actions: SourceActions | None = None
     trigger: WorkerTrigger = field(default_factory=NoWorkerTrigger)  # ADR-0035
     admin: AdminService | None = None  # ADR-0042: platform admin console
+    agent_actions: ActionService | None = None  # ADR-0046: proposals and approvals
+    clock: Clock = field(default_factory=SystemClock)
 
     @property
     def admin_service(self) -> AdminService:
@@ -161,6 +165,7 @@ def get_container() -> Container:
         },
         trigger,
     )  # fmt: skip
+    agent_actions = action_service(settings, uow, integrations)
     return Container(
         settings=settings,
         health=PostgresHealthProbe(uow),
@@ -171,7 +176,12 @@ def get_container() -> Container:
         inline=_inline_runner(settings, uow),
         search=search_service(settings, uow),
         answers=answer_service(
-            settings, uow, freshness=actions, access=integrations, trigger=trigger
+            settings,
+            uow,
+            freshness=actions,
+            access=integrations,
+            trigger=trigger,
+            actions=agent_actions,
         ),
         chats=PostgresChatStore(uow),
         chat_history=ChatHistory(PostgresChatStore(uow), SystemClock()),
@@ -198,6 +208,7 @@ def get_container() -> Container:
             owner_email=settings.owner_email,
         ),
         actions=actions,
+        agent_actions=agent_actions,
     )
 
 

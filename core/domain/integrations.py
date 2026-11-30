@@ -27,7 +27,7 @@ import hmac
 import json
 import secrets
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Literal, cast
@@ -127,14 +127,51 @@ class ProviderSpec:
     notice: str | None = None
     # The connector names of the sources this provider creates, for older flows' status.
     connectors: tuple[str, ...] = ()
+    # Opt-in write capabilities (ADR-0046): capability -> the extra scopes it needs,
+    # granted by incremental consent from an action card. Read-only stays the default.
+    capabilities: Mapping[str, Capability] = field(default_factory=dict[str, "Capability"])
+
+
+@dataclass(frozen=True, slots=True)
+class Capability:
+    label: str  # "create Linear issues": the card says "Allow Slate to <label>"
+    scopes: tuple[str, ...]
+    # Other scope sets that also grant it (Linear's "write" covers "issues:create").
+    also: tuple[tuple[str, ...], ...] = ()
+
+
+def has_capability(spec: ProviderSpec, granted: Sequence[str], capability: str) -> bool:
+    """Whether a connection granted ``granted`` may do ``capability``."""
+    cap = spec.capabilities.get(capability)
+    if cap is None:
+        return False
+    have = set(granted)
+    return any(set(option) <= have for option in (cap.scopes, *cap.also))
+
+
+def consent_spec(oauth: OAuthSpec, granted: Sequence[str], cap: Capability) -> OAuthSpec:
+    """The sign-in that adds ``cap``: base scopes, what's already granted and the new ones
+    (a union, so granting one capability never narrows another), required back from the
+    provider. Google also merges with earlier grants (``include_granted_scopes``)."""
+    wanted = tuple(dict.fromkeys((*oauth.scopes, *granted, *cap.scopes)))
+    extra = dict(oauth.extra_params)
+    if "accounts.google.com" in oauth.authorize_url:
+        extra["include_granted_scopes"] = "true"
+    return replace(
+        oauth,
+        scopes=wanted,
+        extra_params=extra,
+        required_scopes=tuple(dict.fromkeys((*oauth.required_scopes, *cap.scopes))),
+    )
 
 
 GOOGLE_UNVERIFIED_NOTICE = (
     'Google will show an "unverified app" notice. Reading mail, calendars and files '
     "uses Google scopes whose verification requires a paid third-party security "
-    "assessment, which this portfolio deployment hasn't gone through. Slate's access is "
-    "read-only, tokens are encrypted at rest, and you can revoke access at any time from "
-    "your Google account."
+    "assessment, which this portfolio deployment hasn't gone through. Slate reads by "
+    "default; it writes only after you grant a permission for it and approve each action. "
+    "Tokens are encrypted at rest, and you can revoke access at any time from your Google "
+    "account."
 )
 
 _GOOGLE_IDENTITY = IdentitySpec(
@@ -178,6 +215,13 @@ REGISTRY: tuple[ProviderSpec, ...] = (
         AuthKind.OAUTH2, Mode.INDEXED, client="google", available=True,
         oauth=_google("https://www.googleapis.com/auth/gmail.readonly"),
         notice=GOOGLE_UNVERIFIED_NOTICE,
+        capabilities={
+            # Drafts and sending a draft: never without its own approval (ADR-0046).
+            "draft": Capability(
+                "save and send email drafts you approve",
+                ("https://www.googleapis.com/auth/gmail.compose",),
+            ),
+        },
     ),
     ProviderSpec(
         "notion", "Notion", "Pages and databases you share with Slate.",
@@ -209,12 +253,26 @@ REGISTRY: tuple[ProviderSpec, ...] = (
             extra_params={"actor": "user"},
             revoke_url="https://api.linear.app/oauth/revoke",
         ),
+        capabilities={
+            "issue.create": Capability(
+                "create Linear issues you approve",
+                ("issues:create", "comments:create"),
+                also=(("write",),),
+            ),
+            "issue.update": Capability("update Linear issues you approve", ("write",)),
+        },
     ),
     ProviderSpec(
         "google_calendar", "Google Calendar", "Your events from a month ago to three months ahead.",
         # Indexed, not live (ADR-0033): answers about events need citable passages.
         AuthKind.OAUTH2, Mode.INDEXED, client="google", available=True,
         oauth=_google("https://www.googleapis.com/auth/calendar.readonly"),
+        capabilities={
+            "event": Capability(
+                "create calendar events you approve",
+                ("https://www.googleapis.com/auth/calendar.events",),
+            ),
+        },
         notice=GOOGLE_UNVERIFIED_NOTICE,
     ),
     ProviderSpec(
@@ -383,7 +441,12 @@ def parse_tokens(body: object, now: datetime, *, keep_refresh: str | None = None
         else None
     )
     scope = data.get("scope")
-    scopes = tuple(scope.replace(",", " ").split()) if isinstance(scope, str) else ()
+    if isinstance(scope, str):
+        scopes = tuple(scope.replace(",", " ").split())
+    elif isinstance(scope, list):  # Linear sends a list
+        scopes = tuple(str(x) for x in cast(list[object], scope))
+    else:
+        scopes = ()
     return TokenSet(
         access_token=access,
         refresh_token=refresh if isinstance(refresh, str) and refresh else keep_refresh,

@@ -125,6 +125,7 @@ Update this line and tick items as work completes. Only the current milestone is
 
 ## Later phases (not in scope until the owner says so)
 
+- **Linear answers (ADR-0047) and agent actions A1-A4 hardened (ADR-0046): code-complete 2026-11-30, not run against real providers.** Owner: migrations 0019-0020 and `pytest -m integration` on test, then prod; one full Linear sync, checked with `scripts/diagnose_sources.py --connector linear`; new scopes (INTEGRATIONS_SETUP); paid evals (the planner and answer prompts changed). Not done: Linear and action evals, a browser check of the cards, A5-A7
 - **Phase 2 (retrieval):** reranker/LLM selection bake-off, multi-query lanes, contextual chunk headers, BM25 via `pg_search`, near-duplicate detection, multi-document summaries
 - **Phase 3 (integrations):** Notion, Google Drive/Confluence, live Gmail API, Slack export import, MCP server, OCR
 - **Phase 4 (security):** source permission sync, SSO, row-level security, audit UI, PII redaction

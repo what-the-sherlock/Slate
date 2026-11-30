@@ -107,3 +107,26 @@ it("a reopened chat keeps real source names and follow-ups, and drops revoked on
   expect(turn!.sources[0]!.snippet).toBe("25 days.");
   expect(turn!.done?.followups).toEqual(["Who approves leave?"]);
 });
+
+describe("agent events (ADR-0046)", () => {
+  it("parses step, proposal and question events", () => {
+    const parser = new SseParser();
+    const out = parser.feed(
+      'event: step\ndata: {"v":1,"n":1,"tool":"search_sources","summary":"Searched"}\n\n' +
+        'event: proposal\ndata: {"v":1,"action_id":"a1","plan_id":"p1","kind":"text.prepare"}\n\n' +
+        'event: question\ndata: {"v":1,"question_id":"q1","plan_id":"p1","prompt":"Which?","options":[],"allow_custom":true}\n\n',
+    );
+    expect(out.map((e) => e.type)).toEqual(["step", "proposal", "question"]);
+  });
+
+  it("records steps and the ids of what was prepared, once each", () => {
+    let t = newTurn("Create a task", "k");
+    t = reduceTurn(t, { type: "step", data: { v: 1, n: 1, tool: "search_sources", summary: "Searched" } });
+    const proposal = { type: "proposal", data: { v: 1, action_id: "a1", plan_id: "p1", kind: "text.prepare" } } as const;
+    t = reduceTurn(reduceTurn(t, proposal), proposal);
+    t = reduceTurn(t, { type: "question", data: { v: 1, question_id: "q1", plan_id: "p1", prompt: "Which?", options: [], allow_custom: true } });
+    expect(t.steps).toHaveLength(1);
+    expect(t.actionIds).toEqual(["a1"]);
+    expect(t.questionIds).toEqual(["q1"]);
+  });
+});

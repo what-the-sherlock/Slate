@@ -944,3 +944,10 @@ Kept so values can be traced back. Light values as shipped in this design.
 ## Appendix B. Dark values (not shipped)
 
 Recorded for a future dark theme so nobody has to re-extract them. Answerline's dark set: `--bg #0A0B0D`, `--bg-subtle #0E1013`, `--bg-muted #121417`, `--bg-emphasis #22252A`, `--border #24272C`, `--border-subtle #1C1F23`, `--border-strong #2E3238`, `--fg #EDEFF2`, `--fg-body #D9DCE1`, `--fg-muted #B4B8BF`, `--fg-subtle #9EA3AB`, `--fg-disabled #6B7078`, `--accent #4362FF` (text-on-dark accent `#8EA0FF`), `--accent-strong #A3B2FF`, `--accent-subtle #1A2150`, `--accent-border #2F3A80`. A dark theme would also need semantic colours, an input-border check and new contrast checks, plus an ADR.
+
+## Agent actions (ADR-0046; proposed, owner to review)
+
+- **Cards** (`web/src/app/(app)/chat/actions/`): `ActionCard`, `ChoiceCard`, `AgentPanel` and the `/actions` page. States: pending, needs details, needs permission, not connected, working, done, failed, checking, out of date, expired, cancelled, replaced. Success text comes only from the verified result.
+- A change shows old (struck through) → new. Facts found in no source use `--mark`. Recipients found only in message text are offered, never added.
+- **Motion additions to §2.7:** card border morph 200 ms, success check draw 300 ms, undo bar, stagger-in for steps and cards. Reduced motion keeps opacity only; the countdown is also text.
+- Keys: 1-9 choose, Enter continues, Esc skips; ⌘/Ctrl+Enter approves inside a card, never for sending.

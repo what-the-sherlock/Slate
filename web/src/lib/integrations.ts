@@ -3,6 +3,7 @@
  * unit-tested directly.
  */
 import type { components } from "@/lib/api/schema";
+import { safeNext } from "@/lib/safe-next";
 
 export type Integration = components["schemas"]["IntegrationOut"];
 export type IntegrationState = Integration["state"];
@@ -69,6 +70,23 @@ export type Callback =
 /** Remember which provider we sent the user to; the shared callback URL doesn't say. */
 export function savePending(provider: string, storage: Storage | undefined = globalThis.sessionStorage): void {
   storage?.setItem(PENDING_KEY, JSON.stringify({ provider, at: Date.now() }));
+}
+
+const RETURN_KEY = "slate.integrations.return";
+
+/** Where to come back to after a sign-in started from somewhere else (an action card,
+ * ADR-0046). Only same-origin paths are kept (``safeNext``). */
+export function saveReturn(path: string, storage: Storage | undefined = globalThis.sessionStorage): void {
+  storage?.setItem(RETURN_KEY, path);
+}
+
+export function takeReturn(storage: Storage | undefined = globalThis.sessionStorage): string | null {
+  const raw = storage?.getItem(RETURN_KEY) ?? null;
+  storage?.removeItem(RETURN_KEY);
+  if (!raw) return null;
+  const origin = typeof window === "undefined" ? "http://localhost" : window.location.origin;
+  const safe = safeNext(raw, origin, "");
+  return safe && safe === raw ? safe : null;
 }
 
 /** The provider we sent this tab to, if it's recent (read without consuming it). */

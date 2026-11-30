@@ -38,7 +38,8 @@ from core.domain.documents import (
     Vector,
 )
 from core.domain.errors import NotFound
-from core.domain.ids import ChunkId, DocumentId, GenerationId, SourceId, WorkspaceId
+from core.domain.ids import ChunkId, DocumentId, GenerationId, SourceId, UserId, WorkspaceId
+from core.domain.issues import IssueFacts, IssueFilters
 from core.domain.principals import Principals
 from core.domain.search import MAX_QUERY_CHARS
 
@@ -97,6 +98,65 @@ def _filters_sql(f: SearchFilters, params: dict[str, Any]) -> str:
         )
         params["person"] = _like(f.person)
     return "".join(f" AND {p}" for p in parts)
+
+
+def _issue_sql(f: IssueFilters, params: dict[str, Any]) -> tuple[str, str]:
+    """WHERE and ORDER BY over ``items`` (``fx`` is the document's facts). Only fixed text
+    is returned; every value is bound."""
+    parts = ["fx ->> 'type' = :item"]
+    params["item"] = f.item
+
+    def like(column: str, key: str, value: str) -> str:
+        params[key] = _like(value)
+        return f"fx ->> '{column}' ILIKE :{key} ESCAPE '\\'"
+
+    if f.identifiers:
+        parts.append("upper(fx ->> 'identifier') = ANY(CAST(:idents AS text[]))")
+        params["idents"] = list(f.identifiers)
+    if f.mine:
+        # Only for the person who connected Linear: "me" is not a colleague they shared with.
+        parts.append("(fx ->> 'mine') = 'true' AND created_by = :me")
+    if f.unassigned:
+        parts.append("fx ->> 'assignee' IS NULL")
+    if f.assignee:
+        who = [like(c, "who", f.assignee) for c in ("assignee", "assignee_alias", "assignee_email")]
+        parts.append(f"({' OR '.join(who)})")
+    if f.creator:
+        parts.append(like("creator", "creator", f.creator))
+    if f.state_types:
+        parts.append("fx ->> 'state_type' = ANY(CAST(:states AS text[]))")
+        params["states"] = list(f.state_types)
+    if f.state_name:
+        parts.append(like("state", "state", f.state_name))
+    if f.priorities:
+        parts.append("(fx ->> 'priority') = ANY(CAST(:prio AS text[]))")
+        params["prio"] = [str(p) for p in f.priorities]
+    if f.team:
+        parts.append(f"({like('team', 'team', f.team)} OR {like('team_key', 'team', f.team)})")
+    if f.project:
+        parts.append(like("project", "project", f.project))
+    if f.label:
+        parts.append(
+            "EXISTS (SELECT 1 FROM jsonb_array_elements_text(fx -> 'labels') l"
+            " WHERE l ILIKE :label ESCAPE '\\')"
+        )
+        params["label"] = _like(f.label)
+    if f.active_cycle:
+        parts.append(
+            "(fx ->> 'cycle_start')::timestamptz <= now()"
+            " AND (fx ->> 'cycle_end')::timestamptz >= now()"
+        )
+    for column, key, op, value in (
+        ("due", "due_a", ">=", f.due_after), ("due", "due_b", "<=", f.due_before),
+        ("completed", "done_a", ">=", f.done_after), ("completed", "done_b", "<=", f.done_before),
+    ):  # fmt: skip
+        if value is not None:
+            parts.append(f"left(fx ->> '{column}', 10) {op} :{key}")  # ISO dates sort as text
+            params[key] = value.isoformat()
+    by_due = "fx ->> 'due' NULLS LAST, " if f.due_after or f.due_before else ""
+    by_priority = "COALESCE(NULLIF((fx ->> 'priority')::int, 0), 9), "
+    order = f"{by_due}{by_priority}doc_at DESC, id"
+    return " AND ".join(parts), order
 
 
 def _like(value: str) -> str:
@@ -280,6 +340,39 @@ class PostgresSearchIndex:
             rows = (await s.execute(text(sql), params)).mappings().all()
         n = len(rows)
         return [_scored(r, float(n - i)) for i, r in enumerate(rows)]  # rank order
+
+    async def issue_facts(
+        self, ws: WorkspaceId, principals: Principals, user: UserId, f: IssueFilters, k: int
+    ) -> IssueFacts:
+        """Structured Linear questions (ADR-0047). The count and the rows come from one
+        statement over the visible documents, so a count can't include anything hidden."""
+        k = _check_k(k)
+        params: dict[str, Any] = {"ws": ws, "p": principals.as_list(), "me": user, "k": k}
+        where, order = _issue_sql(f, params)
+        sql = (
+            "WITH items AS ("  # noqa: S608 (constant fragments only; values are bound)
+            "  SELECT d.id, d.metadata -> 'facts' AS fx, src.created_by,"
+            "    COALESCE(d.source_updated_at, d.created_at) AS doc_at"
+            "  FROM documents d JOIN sources src ON src.id = d.source_id"
+            "  WHERE d.workspace_id = :ws AND d.acl && CAST(:p AS text[])"
+            "    AND d.deleted_at IS NULL AND src.status <> 'deleting'"
+            "    AND src.connector = 'linear' AND d.metadata ? 'facts'),"
+            f" matched AS (SELECT * FROM items WHERE {where}),"
+            f" top AS (SELECT *, row_number() OVER (ORDER BY {order}) AS rn FROM matched"
+            "   ORDER BY rn LIMIT :k)"
+            f" SELECT {_COLUMNS}, t.rn, (SELECT count(*) FROM matched) AS total,"
+            "   (SELECT count(*) FROM items) AS indexed"
+            " FROM (VALUES (1)) one(x) LEFT JOIN (top t"
+            "   JOIN documents d ON d.id = t.id"
+            f"  {_JOIN_SOURCE}"
+            f"  JOIN chunks c ON c.document_id = d.id AND c.ordinal = 0 AND {_VISIBLE}) ON true"
+            " ORDER BY t.rn"
+        )
+        async with self._uow() as s:
+            rows = (await s.execute(text(sql), params)).mappings().all()
+        hits = [_scored(r, float(len(rows) - i)) for i, r in enumerate(rows) if r["id"] is not None]
+        first = rows[0]  # the LEFT JOIN always yields one row, so the counts always arrive
+        return IssueFacts(int(first["total"]), hits, int(first["indexed"]))
 
     async def document_preview(
         self, ws: WorkspaceId, principals: Principals, doc_id: DocumentId, max_chunks: int

@@ -442,3 +442,82 @@ input:autofill {
     animation: none;
   }
 }
+
+/* ------------------------------------------------------------------ agent actions (ADR-0046)
+   UI_DESIGN §2.7 additions: card state morph, success check draw, undo bar, step stagger. */
+
+/* A card changing state (pending -> done) eases its height instead of jumping. */
+.sl-card-morph {
+  interpolate-size: allow-keywords;
+  transition:
+    height var(--sl-dur-base) var(--sl-ease-out),
+    border-color var(--sl-dur-base) var(--sl-ease-out);
+}
+
+@keyframes sl-check-draw {
+  from {
+    stroke-dashoffset: 16;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.sl-check-draw {
+  stroke-dasharray: 16;
+  animation: sl-check-draw var(--sl-dur-slow) var(--sl-ease-out) both;
+}
+
+/* The undo countdown: a bar that empties linearly; the seconds are also shown as text. */
+@keyframes sl-undo {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0%;
+  }
+}
+.sl-undo-bar {
+  animation-name: sl-undo;
+  animation-timing-function: linear;
+  animation-fill-mode: both;
+}
+
+/* Steps and cards appear one after another (signature 5: stagger-in, 30 ms apart). */
+@keyframes sl-stagger-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.sl-stagger {
+  animation: sl-stagger-in var(--sl-dur-base) var(--sl-ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sl-card-morph {
+    transition: none;
+  }
+  .sl-check-draw {
+    animation: none;
+    stroke-dasharray: none;
+  }
+  .sl-stagger {
+    animation: sl-fade-only 120ms linear both;
+  }
+  .sl-undo-bar {
+    animation: none;
+    width: 0;
+  }
+}
+@keyframes sl-fade-only {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

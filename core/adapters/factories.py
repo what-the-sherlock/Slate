@@ -19,8 +19,21 @@ from core.adapters.email.smtp import SmtpEmailSender
 from core.adapters.github.app import GitHubApp
 from core.adapters.github.dispatch import GitHubWorkflowTrigger, NoWorkerTrigger
 from core.adapters.google.calendar import CalendarConnector
+from core.adapters.google.calendar_actions import CalendarExecutor, CalendarFreeBusy
+from core.adapters.google.calendar_changes import CalendarChangeExecutor, CalendarEvents
 from core.adapters.google.drive import DriveConnector
 from core.adapters.google.gmail import GmailConnector
+from core.adapters.google.gmail_actions import (
+    GmailDraftExecutor,
+    GmailReplyContext,
+    GmailSendExecutor,
+)
+from core.adapters.linear.actions import LinearExecutor, LinearLookup
+from core.adapters.linear.changes import (
+    LinearCommentExecutor,
+    LinearIssue,
+    LinearUpdateExecutor,
+)
 from core.adapters.linear.connector import LinearConnector
 from core.adapters.mail.imap import ImapMailbox
 from core.adapters.mail.parse import parse_mbox
@@ -29,7 +42,9 @@ from core.adapters.oauth.client import HttpOAuthProvider
 from core.adapters.openai.chat import DEFAULT_MODEL as DEFAULT_CHAT_MODEL
 from core.adapters.openai.chat import OpenAIChatModel
 from core.adapters.openai.embedder import OpenAIEmbedder
+from core.adapters.openai.tools import OpenAIToolModel
 from core.adapters.parsers.formats import FormatParser
+from core.adapters.postgres.actions import PostgresActionStore
 from core.adapters.postgres.admin import PostgresAuthEventLog
 from core.adapters.postgres.auth import (
     PostgresAccountStore,
@@ -50,7 +65,7 @@ from core.adapters.postgres.usage import PostgresGenerationStore, PostgresUsageL
 from core.adapters.s3.blob_store import S3BlobStore, S3Settings
 from core.adapters.security.argon2_hasher import Argon2Hasher
 from core.adapters.slack.connector import SlackConnector
-from core.adapters.system import SystemClock
+from core.adapters.system import SystemClock, UuidGenerator
 from core.adapters.tokenizer import TiktokenTokenizer
 from core.adapters.turnstile import TurnstileVerifier
 from core.adapters.workersai.embedder import WorkersAIEmbedder
@@ -59,6 +74,8 @@ from core.domain.budget import SpendLimits
 from core.domain.emails import OutgoingEmail
 from core.domain.errors import UpstreamUnavailable
 from core.domain.integrations import REGISTRY
+from core.ports.actions import ActionAccess, ActionExecutor
+from core.ports.agent import LiveTool
 from core.ports.attachments import AttachmentFetcher
 from core.ports.auth import HumanVerifier
 from core.ports.connected import ConnectionAccess
@@ -66,6 +83,8 @@ from core.ports.email import EmailSender
 from core.ports.integrations import ClientCredentials
 from core.ports.jobs import WorkerTrigger
 from core.ports.storage import BlobStore
+from core.services.actions import ActionService, LocalExecutor
+from core.services.agent import AgentService
 from core.services.answer import AnswerService, Freshness
 from core.services.attachment_fetchers import ConnectedFiles, DiscordFiles, MailboxFiles
 from core.services.attachments import AttachmentIndexer, AttachmentJobs, AttachmentReader
@@ -144,6 +163,7 @@ def answer_service(
     freshness: Freshness | None = None,
     access: ConnectionAccess | None = None,
     trigger: WorkerTrigger | None = None,
+    actions: ActionService | None = None,
 ) -> AnswerService | None:
     """Cited chat, or None without an OpenAI key (chat is the one feature that needs it).
     ``freshness``, ``access`` and ``trigger`` enable ADR-0043's steps (syncing stale
@@ -152,7 +172,18 @@ def answer_service(
     if not key:
         return None
     limiter = PostgresRateLimiter(uow)
-    chat = OpenAIChatModel(key, model=settings.openai_chat_model or DEFAULT_CHAT_MODEL)
+    model_name = settings.openai_chat_model or DEFAULT_CHAT_MODEL
+    chat = OpenAIChatModel(key, model=model_name)
+    agent = (
+        AgentService(
+            OpenAIToolModel(key, model=model_name), actions, search_service(settings, uow),
+            PostgresChatStore(uow), PostgresUsageLedger(uow, owner_email=settings.owner_email),
+            SystemClock(), limits=spend_limits(settings), live=live_tools(access),
+            replies=GmailReplyContext(access) if isinstance(access, IntegrationService) else None,
+        )
+        if actions is not None
+        else None
+    )  # fmt: skip
     return AnswerService(
         search_service(settings, uow),
         chat,
@@ -167,7 +198,18 @@ def answer_service(
         attachments=attachment_reader(settings, uow, access),
         attachment_jobs=attachment_jobs(settings, uow, access),
         trigger=trigger,
+        agent=agent,
     )
+
+
+def live_tools(access: ConnectionAccess | None) -> list[LiveTool]:
+    """Read-only provider lookups the agent may call (ADR-0046)."""
+    if not isinstance(access, IntegrationService):
+        return []
+    return [
+        LinearLookup(access), LinearIssue(access), CalendarFreeBusy(access),
+        CalendarEvents(access),
+    ]  # fmt: skip
 
 
 def ingest_service(settings: Settings, uow: UnitOfWork) -> IngestService | None:
@@ -545,3 +587,32 @@ def worker_trigger(settings: Settings) -> WorkerTrigger:
     except ValueError:
         log.error("worker_trigger_misconfigured")  # GITHUB_REPO isn't owner/name
         return NoWorkerTrigger()
+
+
+def _actions_key(settings: Settings) -> bytes:
+    """Signs send confirmations (ADR-0046); its own label."""
+    if settings.session_secret is None:
+        return secrets.token_bytes(32)
+    root = settings.session_secret.get_secret_value().encode()
+    return hmac.new(root, b"slate/actions/v1", hashlib.sha256).digest()
+
+
+def action_service(
+    settings: Settings, uow: UnitOfWork, access: ActionAccess | None
+) -> ActionService:
+    """Agent actions (ADR-0046): one executor per provider whose write adapter exists."""
+    executors: list[ActionExecutor] = [
+        LocalExecutor(),
+        LinearExecutor(),
+        GmailDraftExecutor(),
+        GmailSendExecutor(),
+        CalendarExecutor(),
+        LinearUpdateExecutor(),
+        LinearCommentExecutor(),
+        CalendarChangeExecutor(),
+    ]
+    return ActionService(
+        PostgresActionStore(uow), executors, PostgresJobQueue(uow), SystemClock(),
+        UuidGenerator(), access=access, limiter=PostgresRateLimiter(uow),
+        secret=_actions_key(settings),
+    )  # fmt: skip

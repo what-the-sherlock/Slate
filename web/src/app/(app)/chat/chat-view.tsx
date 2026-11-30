@@ -210,8 +210,14 @@ export function ChatView() {
         setDate("any");
         setFrom("");
       },
+      sessionId: thread?.sessionId ?? urlSession ?? null,
+      onAnswer: (answer) => {
+        // The choice is the user's next message, so the agent continues with it (ADR-0046).
+        scrollToBottom("smooth");
+        void chatStore.ask(key, answer.text, { ...options(key), answersQuestion: answer.question.id });
+      },
     }),
-    [key, options, scrollToBottom, setPanel],
+    [key, options, scrollToBottom, setPanel, thread?.sessionId, urlSession],
   );
 
   const panelTurn = panel ? turns.find((t) => t.key === panel.turn) : undefined;

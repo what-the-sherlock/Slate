@@ -30,6 +30,305 @@
         "title": "AcceptedOut",
         "type": "object"
       },
+      "ActionDetailOut": {
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ActionOut"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/ActionEventOut"
+            },
+            "title": "Events",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "events"
+        ],
+        "title": "ActionDetailOut",
+        "type": "object"
+      },
+      "ActionEventOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "event": {
+            "title": "Event",
+            "type": "string"
+          },
+          "from_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Status"
+          },
+          "to_status": {
+            "title": "To Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "from_status",
+          "to_status",
+          "detail",
+          "created_at"
+        ],
+        "title": "ActionEventOut",
+        "type": "object"
+      },
+      "ActionOut": {
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "assumptions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Assumptions",
+            "type": "array"
+          },
+          "blocked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it can't be approved now, or null",
+            "title": "Blocked"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "depends_on": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Depends On",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "executed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executed At"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "flags": {
+            "additionalProperties": true,
+            "description": "unsupported: facts found in no source; suggested_recipients: addresses from document text, not added; needs_capability / needs_connection",
+            "title": "Flags",
+            "type": "object"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "examples": [
+              "linear.issue.create"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "missing": {
+            "description": "Fields to fill before it can be approved",
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The proposal's fields; null once cleared (30 days after it ended)",
+            "title": "Payload"
+          },
+          "payload_hash": {
+            "description": "SHA-256 hex; send it back to approve",
+            "title": "Payload Hash",
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "risk": {
+            "enum": [
+              "prepare",
+              "write",
+              "notify",
+              "send"
+            ],
+            "title": "Risk",
+            "type": "string"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "boolean"
+          },
+          "stale_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Reason"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "executing",
+              "succeeded",
+              "failed",
+              "unknown",
+              "rejected",
+              "expired",
+              "superseded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "plan_id",
+          "kind",
+          "risk",
+          "status",
+          "stale",
+          "stale_reason",
+          "ordinal",
+          "depends_on",
+          "payload",
+          "payload_hash",
+          "version",
+          "evidence",
+          "assumptions",
+          "missing",
+          "flags",
+          "result",
+          "error_code",
+          "error",
+          "blocked",
+          "expires_at",
+          "approved_at",
+          "executed_at",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ActionOut",
+        "type": "object"
+      },
       "ActivityOut": {
         "properties": {
           "connector": {
@@ -217,6 +516,32 @@
         "title": "AdminUserOut",
         "type": "object"
       },
+      "AnswerBody": {
+        "properties": {
+          "choice_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "title": "Choice Ids",
+            "type": "array"
+          },
+          "custom": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom"
+          }
+        },
+        "title": "AnswerBody",
+        "type": "object"
+      },
       "AnswerSourceOut": {
         "properties": {
           "author": {
@@ -302,6 +627,77 @@
           "snippet"
         ],
         "title": "AnswerSourceOut",
+        "type": "object"
+      },
+      "ApproveActionBody": {
+        "properties": {
+          "confirmation": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sending only: from POST .../confirm",
+            "title": "Confirmation"
+          },
+          "payload_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Payload Hash",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "payload_hash"
+        ],
+        "title": "ApproveActionBody",
+        "type": "object"
+      },
+      "ApproveBody": {
+        "properties": {
+          "payload_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Payload Hash",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "payload_hash"
+        ],
+        "title": "ApproveBody",
+        "type": "object"
+      },
+      "ApprovePlanBody": {
+        "properties": {
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/PlanStep"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps"
+        ],
+        "title": "ApprovePlanBody",
         "type": "object"
       },
       "AuthConfig": {
@@ -533,6 +929,19 @@
       },
       "ChatBody": {
         "properties": {
+          "answers_question": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "This message answers the agent's question (already recorded with POST /questions/{id}/answer): the agent continues (ADR-0046)",
+            "title": "Answers Question"
+          },
           "author": {
             "anyOf": [
               {
@@ -639,8 +1048,17 @@
           "meta": {
             "$ref": "#/components/schemas/MetaEvent"
           },
+          "proposal": {
+            "$ref": "#/components/schemas/ProposalEvent"
+          },
+          "question": {
+            "$ref": "#/components/schemas/QuestionEvent"
+          },
           "sources": {
             "$ref": "#/components/schemas/SourcesEvent"
+          },
+          "step": {
+            "$ref": "#/components/schemas/StepEvent"
           },
           "token": {
             "$ref": "#/components/schemas/TokenEvent"
@@ -652,7 +1070,10 @@
           "token",
           "citation",
           "done",
-          "error"
+          "error",
+          "step",
+          "proposal",
+          "question"
         ],
         "title": "ChatEvents",
         "type": "object"
@@ -687,6 +1108,29 @@
           "created_at"
         ],
         "title": "ChatSessionOut",
+        "type": "object"
+      },
+      "ChoiceOptionOut": {
+        "properties": {
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "ChoiceOptionOut",
         "type": "object"
       },
       "CitationEvent": {
@@ -882,6 +1326,25 @@
           "status"
         ],
         "title": "CompleteUploadResponse",
+        "type": "object"
+      },
+      "ConfirmOut": {
+        "properties": {
+          "confirmation": {
+            "title": "Confirmation",
+            "type": "string"
+          },
+          "wait_s": {
+            "description": "The server refuses the approval before this has passed",
+            "title": "Wait S",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "confirmation",
+          "wait_s"
+        ],
+        "title": "ConfirmOut",
         "type": "object"
       },
       "ConnectBody": {
@@ -1362,11 +1825,12 @@
           },
           "mode": {
             "default": "grounded",
-            "description": "grounded: cited from sources; general: from general knowledge, not your sources (label it); chat: small talk (ADR-0025)",
+            "description": "grounded: cited from sources; general: from general knowledge, not your sources (label it); chat: small talk (ADR-0025); agent: actions were prepared or a question asked (ADR-0046)",
             "enum": [
               "grounded",
               "general",
-              "chat"
+              "chat",
+              "agent"
             ],
             "title": "Mode",
             "type": "string"
@@ -1406,6 +1870,28 @@
           "notices"
         ],
         "title": "DoneEvent",
+        "type": "object"
+      },
+      "EditActionBody": {
+        "properties": {
+          "changes": {
+            "additionalProperties": true,
+            "maxProperties": 20,
+            "minProperties": 1,
+            "title": "Changes",
+            "type": "object"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "changes"
+        ],
+        "title": "EditActionBody",
         "type": "object"
       },
       "ErrorEvent": {
@@ -2227,7 +2713,8 @@
             "enum": [
               "grounded",
               "general",
-              "chat"
+              "chat",
+              "agent"
             ],
             "title": "Mode",
             "type": "string"
@@ -2354,6 +2841,75 @@
         "title": "OverviewOut",
         "type": "object"
       },
+      "PlanOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "message_id",
+          "title",
+          "status",
+          "created_at"
+        ],
+        "title": "PlanOut",
+        "type": "object"
+      },
+      "PlanStep": {
+        "properties": {
+          "action_id": {
+            "format": "uuid",
+            "title": "Action Id",
+            "type": "string"
+          },
+          "payload_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Payload Hash",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "payload_hash",
+          "action_id"
+        ],
+        "title": "PlanStep",
+        "type": "object"
+      },
       "PresignedPost": {
         "properties": {
           "fields": {
@@ -2404,6 +2960,181 @@
           "content"
         ],
         "title": "PreviewChunkOut",
+        "type": "object"
+      },
+      "ProposalEvent": {
+        "properties": {
+          "action_id": {
+            "format": "uuid",
+            "title": "Action Id",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Fetch GET /actions/{action_id} to show its card",
+            "title": "Kind",
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "action_id",
+          "plan_id",
+          "kind"
+        ],
+        "title": "ProposalEvent",
+        "type": "object"
+      },
+      "QuestionEvent": {
+        "properties": {
+          "allow_custom": {
+            "title": "Allow Custom",
+            "type": "boolean"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "plan_id": {
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "question_id": {
+            "format": "uuid",
+            "title": "Question Id",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "question_id",
+          "plan_id",
+          "prompt",
+          "options",
+          "allow_custom"
+        ],
+        "title": "QuestionEvent",
+        "type": "object"
+      },
+      "QuestionOptionOut": {
+        "properties": {
+          "detail": {
+            "default": "",
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "QuestionOptionOut",
+        "type": "object"
+      },
+      "QuestionOut": {
+        "properties": {
+          "allow_custom": {
+            "title": "Allow Custom",
+            "type": "boolean"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "answered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered At"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/ChoiceOptionOut"
+            },
+            "title": "Options",
+            "type": "array"
+          },
+          "plan_id": {
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "plan_id",
+          "prompt",
+          "options",
+          "allow_custom",
+          "answer",
+          "answered_at",
+          "expires_at",
+          "created_at"
+        ],
+        "title": "QuestionOut",
         "type": "object"
       },
       "ReadinessResponse": {
@@ -2576,6 +3307,24 @@
           "password"
         ],
         "title": "ResetPasswordBody",
+        "type": "object"
+      },
+      "RetryBody": {
+        "properties": {
+          "confirmation": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation"
+          }
+        },
+        "title": "RetryBody",
         "type": "object"
       },
       "RoleBody": {
@@ -2947,6 +3696,38 @@
         "title": "SeriesPointOut",
         "type": "object"
       },
+      "SessionActionsOut": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionOut"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/PlanOut"
+            },
+            "title": "Plans",
+            "type": "array"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plans",
+          "actions",
+          "questions"
+        ],
+        "title": "SessionActionsOut",
+        "type": "object"
+      },
       "ShareBody": {
         "properties": {
           "shared": {
@@ -3173,6 +3954,36 @@
           "sources"
         ],
         "title": "SourcesEvent",
+        "type": "object"
+      },
+      "StepEvent": {
+        "properties": {
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "summary": {
+            "description": "One sentence for the step trail; never tool output",
+            "title": "Summary",
+            "type": "string"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "n",
+          "tool",
+          "summary"
+        ],
+        "title": "StepEvent",
         "type": "object"
       },
       "SwitchBody": {
@@ -3450,6 +4261,401 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/actions": {
+      "get": {
+        "operationId": "pending_api_v1_actions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActionOut"
+                  },
+                  "title": "Response Pending Api V1 Actions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Your pending actions, newest first",
+        "tags": [
+          "actions"
+        ]
+      }
+    },
+    "/api/v1/actions/{action_id}": {
+      "get": {
+        "operationId": "detail_api_v1_actions__action_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One action with its timeline",
+        "tags": [
+          "actions"
+        ]
+      },
+      "patch": {
+        "operationId": "edit_api_v1_actions__action_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit a proposal (a new version; any earlier approval no longer applies)",
+        "tags": [
+          "actions"
+        ]
+      }
+    },
+    "/api/v1/actions/{action_id}/approve": {
+      "post": {
+        "operationId": "approve_api_v1_actions__action_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve and execute exactly this version, once",
+        "tags": [
+          "actions"
+        ]
+      }
+    },
+    "/api/v1/actions/{action_id}/confirm": {
+      "post": {
+        "operationId": "confirm_api_v1_actions__action_id__confirm_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm sending: a token usable after the Undo window, for exactly this version",
+        "tags": [
+          "actions"
+        ]
+      }
+    },
+    "/api/v1/actions/{action_id}/reject": {
+      "post": {
+        "operationId": "reject_api_v1_actions__action_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel a proposal",
+        "tags": [
+          "actions"
+        ]
+      }
+    },
+    "/api/v1/actions/{action_id}/retry": {
+      "post": {
+        "operationId": "retry_api_v1_actions__action_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RetryBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run a failed action again (same idempotency key)",
+        "tags": [
+          "actions"
+        ]
+      }
+    },
+    "/api/v1/actions/{action_id}/send": {
+      "post": {
+        "operationId": "prepare_send_api_v1_actions__action_id__send_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Prepare sending a saved Gmail draft (a separate action that needs its own approval)",
+        "tags": [
+          "actions"
+        ]
+      }
+    },
     "/api/v1/admin/events": {
       "get": {
         "operationId": "events_api_v1_admin_events_get",
@@ -4352,6 +5558,49 @@
         ]
       }
     },
+    "/api/v1/chat/sessions/{session_id}/actions": {
+      "get": {
+        "operationId": "session_actions_api_v1_chat_sessions__session_id__actions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionActionsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A chat's plans, actions and questions (pending cards survive a reload)",
+        "tags": [
+          "actions"
+        ]
+      }
+    },
     "/api/v1/chat/sessions/{session_id}/messages": {
       "get": {
         "operationId": "messages_api_v1_chat_sessions__session_id__messages_get",
@@ -4616,6 +5865,26 @@
               "title": "Provider Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Also grant this write permission (ADR-0046), e.g. issue.create",
+            "in": "query",
+            "name": "capability",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "pattern": "^[a-z.]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Also grant this write permission (ADR-0046), e.g. issue.create",
+              "title": "Capability"
+            }
           }
         ],
         "responses": {
@@ -4846,6 +6115,163 @@
         "summary": "Rate an answer",
         "tags": [
           "chat"
+        ]
+      }
+    },
+    "/api/v1/plans/{plan_id}/approve": {
+      "post": {
+        "operationId": "approve_plan_api_v1_plans__plan_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovePlanBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActionOut"
+                  },
+                  "title": "Response Approve Plan Api V1 Plans  Plan Id  Approve Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve all: each step by its own version and hash, in order, stopping at a failure",
+        "tags": [
+          "actions"
+        ]
+      }
+    },
+    "/api/v1/plans/{plan_id}/cancel": {
+      "post": {
+        "operationId": "cancel_plan_api_v1_plans__plan_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActionOut"
+                  },
+                  "title": "Response Cancel Plan Api V1 Plans  Plan Id  Cancel Post",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel every pending step",
+        "tags": [
+          "actions"
+        ]
+      }
+    },
+    "/api/v1/questions/{question_id}/answer": {
+      "post": {
+        "operationId": "answer_api_v1_questions__question_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Question Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer the agent's question (once)",
+        "tags": [
+          "actions"
         ]
       }
     },

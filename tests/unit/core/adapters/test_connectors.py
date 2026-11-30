@@ -5,7 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -20,6 +20,7 @@ from core.adapters.oauth.api import ProviderApi
 from core.adapters.slack.connector import SlackConnector, channel_documents, readable
 from core.domain.errors import (
     ConnectorError,
+    OutcomeUnknown,
     RateLimited,
     ReconnectRequired,
     UpstreamUnavailable,
@@ -67,6 +68,43 @@ async def test_provider_errors_map_to_typed_failures() -> None:
         if response.status_code == 429:
             assert isinstance(caught.value, RateLimited)
             assert caught.value.retry_after_s == 7  # the provider's Retry-After is honoured
+
+
+async def test_provider_write_is_sent_once_and_a_5xx_is_an_unknown_outcome() -> None:
+    client, seen = transport(lambda _r: httpx.Response(502, json={}))
+    api = ProviderApi("X", frozenset({"api.test"}), client, sleep=0)
+    with pytest.raises(OutcomeUnknown):
+        await api.post("t", "https://api.test/x", json={}, idempotent=False)
+    assert len(seen) == 1  # the provider may have applied it: never resent
+
+
+async def test_provider_write_network_error_is_an_unknown_outcome_not_a_retry() -> None:
+    calls: list[int] = []
+
+    def boom(_r: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        raise httpx.ReadTimeout("slow")
+
+    client, _ = transport(boom)
+    api = ProviderApi("X", frozenset({"api.test"}), client, sleep=0)
+    with pytest.raises(OutcomeUnknown):
+        await api.post("t", "https://api.test/x", json={}, idempotent=False)
+    assert calls == [1]
+
+
+async def test_provider_write_4xx_still_maps_to_typed_failures() -> None:
+    client, _ = transport(lambda _r: httpx.Response(401, json={}))
+    api = ProviderApi("X", frozenset({"api.test"}), client, sleep=0)
+    with pytest.raises(ReconnectRequired):
+        await api.post("t", "https://api.test/x", json={}, idempotent=False)
+
+
+async def test_provider_read_post_keeps_retrying_5xx() -> None:
+    client, seen = transport(lambda _r: httpx.Response(503, json={}))
+    api = ProviderApi("X", frozenset({"api.test"}), client, sleep=0)
+    with pytest.raises(UpstreamUnavailable):
+        await api.post("t", "https://api.test/graphql", json={})
+    assert len(seen) == 3  # GraphQL reads are idempotent POSTs
 
 
 async def test_provider_api_only_calls_its_own_https_hosts() -> None:
@@ -235,7 +273,7 @@ def test_linear_issue_documents_carry_facts_and_comments() -> None:
     assert doc is not None
     assert doc.title == "ENG-42: Fix login"
     assert doc.sections[0].text.startswith(
-        "Status: In Progress · Assignee: Mei · Team: Eng · Labels: bug"
+        "Status: In Progress · Assignee: Mei · Team: Eng · Labels: bug · Created by: Ada"
     )
     assert doc.sections[1].heading_path == "ENG-42: Fix login > Comment by Mei on 2026-11-26"
     assert doc.author == "Ada"
@@ -244,9 +282,75 @@ def test_linear_issue_documents_carry_facts_and_comments() -> None:
 async def test_linear_graphql_errors_are_typed() -> None:
     for code, error in (("RATELIMITED", RateLimited), ("AUTHENTICATION_ERROR", ReconnectRequired)):
         body = {"errors": [{"message": "x", "extensions": {"code": code}}]}
-        client, _ = transport(lambda _r, b=body: ok(b))
-        with pytest.raises(error):
-            await LinearConnector(client, sleep=0).pull("tok", {}, now=NOW)
+        # Linear sends these with HTTP 400 (checked against its API): the body decides.
+        for status in (200, 400):
+            client, _ = transport(lambda _r, b=body, s=status: httpx.Response(s, json=b))
+            with pytest.raises(error):
+                await LinearConnector(client, sleep=0).pull("tok", {}, now=NOW)
+
+
+def linear_reply(stage: str, nodes: list[dict[str, Any]]) -> httpx.Response:
+    info = {"hasNextPage": False, "endCursor": None}
+    data: dict[str, Any] = {stage: {"nodes": nodes, "pageInfo": info}, "viewer": {"id": "me"}}
+    return ok({"data": data})
+
+
+def linear_route(request: httpx.Request) -> httpx.Response:
+    query = json.loads(request.content)["query"]
+    if "query Issues" in query:
+        return linear_reply("issues", [{
+            "id": "old", "identifier": "ENG-1", "title": "Old but open", "priority": 2,
+            "updatedAt": "2025-01-01T00:00:00Z", "dueDate": "2026-12-01",
+            "state": {"name": "Todo", "type": "unstarted"},
+            "assignee": {"id": "me", "name": "Ada", "displayName": "ada", "email": "ada@x.io"},
+        }])  # fmt: skip
+    if "query Projects" in query:
+        status = {"name": "In Progress", "type": "started"}
+        project = {"id": "p1", "name": "Payments", "progress": 0.4, "status": status}
+        return linear_reply("projects", [project])
+    return linear_reply("cycles", [{"id": "c1", "number": 7, "team": {"name": "Eng"}}])
+
+
+async def linear_pass(checkpoint: dict[str, object]) -> tuple[list[Any], list[httpx.Request]]:
+    client, seen = transport(linear_route)
+    pages: list[Any] = []
+    cp: Any = checkpoint
+    while not pages or not pages[-1].done:
+        pages.append(await LinearConnector(client, sleep=0).pull("tok", cp, now=NOW))
+        cp = pages[-1].checkpoint
+        assert len(pages) < 10
+    return pages, seen
+
+
+async def test_linear_full_pass_keeps_old_open_issues_projects_and_the_cycle() -> None:
+    pages, seen = await linear_pass({})
+    assert pages[-1].keep_only == ("linear:old", "linear:project:p1", "linear:cycle:c1")
+    sent = json.loads(seen[0].content)["variables"]["filter"]
+    assert {"state": {"type": {"nin": ["completed", "canceled", "duplicate"]}}} in sent["or"]
+    facts = pages[0].documents[0].metadata["facts"]
+    assert facts["mine"] is True
+    assert facts["state_type"] == "unstarted"
+    assert facts["due"] == "2026-12-01"
+    assert "Assignee: Ada (the connected user)" in pages[0].documents[0].sections[0].text
+
+
+async def test_linear_old_checkpoints_do_one_full_pass_and_then_stay_incremental() -> None:
+    old: dict[str, object] = {"mode": "incremental", "since": NOW.isoformat(),
+                              "last_full": NOW.isoformat()}  # fmt: skip
+    pages, seen = await linear_pass(old)
+    assert "or" in json.loads(seen[0].content)["variables"]["filter"]
+    again, seen = await linear_pass(dict(pages[-1].checkpoint))
+    assert "updatedAt" in json.loads(seen[0].content)["variables"]["filter"]
+    assert again[-1].keep_only is None
+
+
+async def test_linear_pass_resumes_mid_stage_with_the_same_window() -> None:
+    client, _ = transport(linear_route)
+    connector = LinearConnector(client, sleep=0)
+    first = await connector.pull("tok", {}, now=NOW)
+    second = await connector.pull("tok", first.checkpoint, now=NOW + timedelta(hours=3))
+    assert second.checkpoint["from"] == first.checkpoint["from"]
+    assert second.checkpoint["stage"] == "cycles"
 
 
 # ---------------------------------------------------------------- Google Calendar

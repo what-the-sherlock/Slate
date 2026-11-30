@@ -73,6 +73,16 @@ class UpstreamUnavailable(AppError):
     retryable = True
 
 
+class OutcomeUnknown(UpstreamUnavailable):
+    """A write was sent but its result never came back (timeout, network error, 5xx): the
+    provider may or may not have applied it. Never retried blindly; the caller verifies by
+    the write's idempotency key instead (ADR-0046)."""
+
+    code = "outcome-unknown"
+    title = "Outcome unknown"
+    retryable = False
+
+
 class BudgetExceeded(AppError):
     code = "budget-exceeded"
     title = "Monthly AI budget exceeded"
@@ -97,3 +107,16 @@ class ReconnectRequired(ConnectorError):
 
     def __init__(self, detail: str, *, connector: str) -> None:
         super().__init__(detail, retryable=False, connector=connector)
+
+
+class NeedsCapability(ConnectorError):
+    """The connection can read but hasn't granted the scope this action needs; the user can
+    grant it with incremental consent (ADR-0046)."""
+
+    code = "needs-capability"
+    title = "Permission needed"
+
+    def __init__(self, detail: str, *, connector: str, capability: str) -> None:
+        super().__init__(detail, retryable=False, connector=connector)
+        self.capability = capability
+        self.extra["capability"] = capability

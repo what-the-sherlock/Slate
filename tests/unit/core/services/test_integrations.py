@@ -11,6 +11,7 @@ import pytest
 from core.domain.auth import Identity, Role
 from core.domain.data_class import DataClass
 from core.domain.errors import (
+    NeedsCapability,
     NotFound,
     PermissionDenied,
     RateLimited,
@@ -318,3 +319,72 @@ async def test_an_undecryptable_secret_needs_reconnect() -> None:
     env.store.secrets.pop(conn.id)
     with pytest.raises(ReconnectRequired):
         await env.svc.access_token(conn.id)
+
+
+# ---------------------------------------------------------------- capabilities (ADR-0046)
+
+
+async def test_a_read_only_connection_needs_the_write_capability() -> None:
+    env = Env()
+    conn = await env.connect()  # granted "read"
+    with pytest.raises(NeedsCapability) as caught:
+        await env.svc.connection_for(WS, ADA, "linear", "issue.create")
+    assert caught.value.capability == "issue.create"
+    assert "create Linear issues" in caught.value.detail
+    assert conn.scopes == ("read",)
+
+
+async def test_granting_a_capability_asks_for_the_union_and_requires_the_new_scopes() -> None:
+    env = Env()
+    await env.connect()
+    url = await env.svc.start(who(), "linear", "issue.create")
+    asked = parse_qs(urlparse(url).query)["scope"][0].split(",")
+    assert asked == ["read", "issues:create", "comments:create"]
+    env.oauth.tokens = TokenSet("a", "r", None, ("read",))  # the user unticked it
+    state = parse_qs(urlparse(url).query)["state"][0]
+    with pytest.raises(ValidationFailed, match="every permission"):
+        await env.svc.complete(who(), "linear", "code", state)
+    env.oauth.tokens = TokenSet("a", "r", None, ("read", "issues:create", "comments:create"))
+    url = await env.svc.start(who(), "linear", "issue.create")
+    state = parse_qs(urlparse(url).query)["state"][0]
+    await env.svc.complete(who(), "linear", "code", state)
+    cid = await env.svc.connection_for(WS, ADA, "linear", "issue.create")
+    assert cid is not None
+    with pytest.raises(NeedsCapability):
+        await env.svc.connection_for(WS, ADA, "linear", "issue.update")
+
+
+async def test_a_provider_that_lists_no_scopes_keeps_what_was_asked_for() -> None:
+    env = Env()
+    env.oauth.tokens = TokenSet("a", "r", None, ())
+    url = await env.svc.start(who(), "linear", "issue.create")
+    state = parse_qs(urlparse(url).query)["state"][0]
+    await env.svc.complete(who(), "linear", "code", state)
+    assert await env.svc.connection_for(WS, ADA, "linear", "issue.create")
+
+
+async def test_linear_write_covers_issue_creation() -> None:
+    env = Env()
+    env.oauth.tokens = TokenSet("a", "r", None, ("read", "write"))
+    await env.connect()
+    assert await env.svc.connection_for(WS, ADA, "linear", "issue.create")
+    assert await env.svc.connection_for(WS, ADA, "linear", "issue.update")
+
+
+async def test_connection_for_is_personal_and_reports_sign_outs() -> None:
+    env = Env()
+    with pytest.raises(NotFound):
+        await env.svc.connection_for(WS, ADA, "linear", "issue.create")
+    env.oauth.tokens = TokenSet("a", "r", None, ("read", "write"))
+    conn = await env.connect()
+    with pytest.raises(NotFound):
+        await env.svc.connection_for(WS, BOB, "linear", "issue.create")
+    await env.store.mark(conn.id, ConnectionStatus.NEEDS_RECONNECT, "revoked")
+    with pytest.raises(ReconnectRequired):
+        await env.svc.connection_for(WS, ADA, "linear", "issue.create")
+
+
+async def test_unknown_capabilities_are_refused() -> None:
+    env = Env()
+    with pytest.raises(NotFound):
+        await env.svc.start(who(), "linear", "delete.everything")

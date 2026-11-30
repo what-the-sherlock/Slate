@@ -20,7 +20,8 @@ from core.domain.documents import (
     Vector,
 )
 from core.domain.errors import NotFound
-from core.domain.ids import ChunkId, DocumentId, GenerationId, SourceId, WorkspaceId
+from core.domain.ids import ChunkId, DocumentId, GenerationId, SourceId, UserId, WorkspaceId
+from core.domain.issues import IssueFacts, IssueFilters
 from core.domain.principals import Principals
 from core.ports.storage import PresignedUpload
 from tests.fakes.system import SequentialIds
@@ -34,6 +35,34 @@ class _StoredChunk:
     chunk: NewChunk
     acl: tuple[str, ...]
     embeddings: dict[GenerationId, Vector]
+
+
+def _fact_match(fx: dict[str, object], f: IssueFilters, own: bool) -> bool:
+    def has(key: str, value: str) -> bool:
+        return value.lower() in str(fx.get(key) or "").lower()
+
+    raw_labels = fx.get("labels")
+    labels = [str(x).lower() for x in raw_labels] if isinstance(raw_labels, list) else []
+    due, completed = str(fx.get("due") or ""), str(fx.get("completed") or "")[:10]
+    who = ("assignee", "assignee_alias", "assignee_email")
+    return all((
+        fx.get("type") == f.item,
+        not f.identifiers or fx.get("identifier") in f.identifiers,
+        not f.mine or (own and fx.get("mine") is True),
+        not f.unassigned or not fx.get("assignee"),
+        not f.assignee or any(has(k, f.assignee) for k in who),
+        not f.creator or has("creator", f.creator),
+        not f.state_types or fx.get("state_type") in f.state_types,
+        not f.state_name or has("state", f.state_name),
+        not f.priorities or fx.get("priority") in f.priorities,
+        not f.team or has("team", f.team) or has("team_key", f.team),
+        not f.project or has("project", f.project),
+        not f.label or any(f.label.lower() in x for x in labels),
+        not f.due_after or (due != "" and due >= f.due_after.isoformat()),
+        not f.due_before or (due != "" and due <= f.due_before.isoformat()),
+        not f.done_after or (completed != "" and completed >= f.done_after.isoformat()),
+        not f.done_before or (completed != "" and completed <= f.done_before.isoformat()),
+    ))  # fmt: skip
 
 
 class InMemoryIndex:
@@ -57,6 +86,7 @@ class InMemoryIndex:
         # ADR-0043, mirroring migration 0017: child -> parent, and each document's metadata.
         self.parents: dict[DocumentId, DocumentId] = {}
         self.metadata: dict[DocumentId, dict[str, object]] = {}
+        self.owners: dict[object, UserId] = {}  # source id -> sources.created_by
 
     # ---- helpers for InMemorySources (GitHub sync: checksums and pruning)
     def checksums(self, source_id: object, prefix: str) -> dict[str, str]:
@@ -300,6 +330,18 @@ class InMemoryIndex:
             ),
         )[:k]
         return [self._scored(c, float(len(ranked) - i)) for i, c in enumerate(ranked)]
+
+    async def issue_facts(
+        self, ws: WorkspaceId, principals: Principals, user: UserId, f: IssueFilters, k: int
+    ) -> IssueFacts:
+        items: list[tuple[dict[str, object], _StoredChunk]] = []
+        for c in self._visible(ws, principals, SearchFilters()):
+            fx = self.metadata.get(c.document_id, {}).get("facts")
+            if c.chunk.ordinal == 0 and isinstance(fx, dict):
+                items.append((fx, c))
+        owner = {d: self.owners.get(self._docs[d][1].source_id) for d in self._docs}
+        found = [c for fx, c in items if _fact_match(fx, f, owner.get(c.document_id) == user)]
+        return IssueFacts(len(found), [self._scored(c, 1.0) for c in found[:k]], len(items))
 
     async def recent_chunks(
         self, ws: WorkspaceId, principals: Principals, k: int, filters: SearchFilters

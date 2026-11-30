@@ -6,6 +6,7 @@
  * Integrity rule: a `[n]` becomes a citation badge only after the server's `citation`
  * event for that n; anything else stays plain text.
  */
+import { z } from "zod";
 import { readCsrfToken, toApiProblem } from "@/lib/api/client";
 import type { components } from "@/lib/api/schema";
 
@@ -14,6 +15,9 @@ export type MetaEvent = components["schemas"]["MetaEvent"];
 export type DoneEvent = components["schemas"]["DoneEvent"];
 export type ErrorEvent = components["schemas"]["ErrorEvent"];
 export type CitationEvent = components["schemas"]["CitationEvent"];
+export type StepEvent = components["schemas"]["StepEvent"];
+export type ProposalEvent = components["schemas"]["ProposalEvent"];
+export type QuestionEvent = components["schemas"]["QuestionEvent"];
 
 export type ChatEvent =
   | { type: "meta"; data: MetaEvent }
@@ -21,9 +25,20 @@ export type ChatEvent =
   | { type: "token"; data: { text: string } }
   | { type: "citation"; data: CitationEvent }
   | { type: "done"; data: DoneEvent }
-  | { type: "error"; data: ErrorEvent };
+  | { type: "error"; data: ErrorEvent }
+  | { type: "step"; data: StepEvent }
+  | { type: "proposal"; data: ProposalEvent }
+  | { type: "question"; data: QuestionEvent };
 
-const KNOWN = new Set(["meta", "sources", "token", "citation", "done", "error"]);
+// Agent events (ADR-0046) are additive: an older client simply ignores them.
+const KNOWN = new Set(["meta", "sources", "token", "citation", "done", "error", "step", "proposal", "question"]);
+
+// An agent event points at an action or a question; a malformed one is dropped.
+const AGENT_SHAPES: Record<string, z.ZodType> = {
+  step: z.object({ n: z.number(), tool: z.string(), summary: z.string() }),
+  proposal: z.object({ action_id: z.string(), plan_id: z.string(), kind: z.string() }),
+  question: z.object({ question_id: z.string(), plan_id: z.string(), prompt: z.string() }),
+};
 
 /** Incremental SSE parser (WHATWG event-stream format: `event:`/`data:` lines, blank line ends). */
 export class SseParser {
@@ -41,7 +56,9 @@ export class SseParser {
       if (line === "") {
         if (this.data.length && KNOWN.has(this.event)) {
           try {
-            out.push({ type: this.event, data: JSON.parse(this.data.join("\n")) } as ChatEvent);
+            const data: unknown = JSON.parse(this.data.join("\n"));
+            const shape = AGENT_SHAPES[this.event];
+            if (!shape || shape.safeParse(data).success) out.push({ type: this.event, data } as ChatEvent);
           } catch {
             // A malformed event is dropped, never rendered.
           }
@@ -133,6 +150,11 @@ export interface Turn {
   slow?: boolean; // no first token after 20 s
   startedAt?: number;
   replaces?: string; // the anchor this turn was asked to replace (kept for retries)
+  // Agent turns (ADR-0046): what it did, and what it prepared or asked. Ids only: the
+  // cards render the server's stored copy.
+  steps?: StepEvent[];
+  actionIds?: string[];
+  questionIds?: string[];
 }
 
 export function newTurn(question: string, key: string): Turn {
@@ -162,6 +184,16 @@ export function reduceTurn(turn: Turn, event: ChatEvent): Turn {
         cited: event.data.citations,
         sources: turn.sources.length ? turn.sources : event.data.closest,
       };
+    case "step":
+      return { ...turn, slow: false, steps: [...(turn.steps ?? []), event.data] };
+    case "proposal":
+      return (turn.actionIds ?? []).includes(event.data.action_id)
+        ? turn
+        : { ...turn, actionIds: [...(turn.actionIds ?? []), event.data.action_id] };
+    case "question":
+      return (turn.questionIds ?? []).includes(event.data.question_id)
+        ? turn
+        : { ...turn, questionIds: [...(turn.questionIds ?? []), event.data.question_id] };
     case "error":
       return {
         ...turn,

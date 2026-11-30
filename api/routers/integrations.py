@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 
 from api.deps import Container, get_container
 from api.schemas.integrations import (
@@ -80,9 +80,19 @@ async def catalog(identity: CurrentIdentity, service: Integrations) -> list[Inte
     response_model=AuthorizeOut,
 )
 async def authorize(
-    provider_id: str, identity: MutatingIdentity, service: Integrations
+    provider_id: str,
+    identity: MutatingIdentity,
+    service: Integrations,
+    capability: Annotated[
+        str | None,
+        Query(
+            max_length=40,
+            pattern=r"^[a-z.]+$",
+            description="Also grant this write permission (ADR-0046), e.g. issue.create",
+        ),
+    ] = None,
 ) -> AuthorizeOut:
-    return AuthorizeOut(authorize_url=await service.start(identity, provider_id))
+    return AuthorizeOut(authorize_url=await service.start(identity, provider_id, capability))
 
 
 @router.post(

@@ -10,7 +10,7 @@ import { PageHeader } from "@/components/page-header";
 import { Button, Spinner } from "@/components/ui/button";
 import { api, errorMessage, unwrap } from "@/lib/api/client";
 import { keys } from "@/lib/api/hooks";
-import { clearPending, parseCallback, peekPending, type Callback } from "@/lib/integrations";
+import { clearPending, parseCallback, peekPending, takeReturn, type Callback } from "@/lib/integrations";
 import { syncMessage, type SyncReply } from "@/lib/sync-result";
 
 type Phase =
@@ -94,7 +94,10 @@ export function IntegrationsCallback() {
     }
     if (reply.status === "done") toast.success(`Connected and synced ${who}.`);
     else toast.info(`Connected ${who}. ${syncMessage(reply, who).text}`);
-    router.replace("/integrations");
+    // A permission granted from an action card goes back to that card (ADR-0046).
+    const back = takeReturn();
+    if (back) void client.invalidateQueries({ queryKey: ["actions"] });
+    router.replace(back ?? "/integrations");
   }
 
   return (

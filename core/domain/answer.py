@@ -33,7 +33,7 @@ GENERAL_ANSWER = "GENERAL_ANSWER"
 FOLLOWUPS = "FOLLOWUPS:"
 MAX_FOLLOWUPS = 3
 MAX_FOLLOWUP_CHARS = 120
-AnswerMode = Literal["grounded", "general", "chat"]
+AnswerMode = Literal["grounded", "general", "chat", "agent"]
 # ADR-0031: 16 passages (was 8) in an 8k-token budget (was 3k), so neighbours fit too.
 MAX_SOURCES = 16
 MAX_QUESTION_CHARS = 4000  # UI_DESIGN §4.3 composer limit
@@ -94,7 +94,11 @@ unreadable, say that plainly (and why) instead of guessing from its name.
 11. If several sources fit a vague question equally (for example three emails sent today \
 to different people), list each briefly with its date and the people involved, cite them, \
 and ask which one the user means.
-12. If you answered from the sources, always end with one last line, even after a short \
+12. A <facts> line, if present, is computed over every matching item, including ones not \
+shown. Take counts from it and never count sources yourself. If it says only the first few \
+are shown, say so. List the matching items with their identifier, title, status, assignee \
+and due date where given, each cited.
+13. If you answered from the sources, always end with one last line, even after a short \
 answer: FOLLOWUPS: then a JSON array of two or three short questions the user might ask \
 next that these sources could answer, for example FOLLOWUPS: ["Who approved it?", "When \
 does voting close?"]. Write it as plain text on its own line, never in a code block. No \
@@ -169,7 +173,8 @@ def sources_block(sources: Sequence[Source], zone: tzinfo = UTC) -> str:
             attrs.append(f'kind="{p.kind}"')
         if p.updated_at is not None:
             attrs.append(f'date="{p.updated_at.astimezone(zone):%Y-%m-%d %H:%M}"')
-        if p.author:
+        # A Linear author is whoever filed the issue; shown as "from" it reads as the owner.
+        if p.author and p.kind != "linear":
             attrs.append(f'from="{_attr(p.author)}"')
         attrs.append(f'title="{_attr(p.title)}"')
         if p.heading_path:
@@ -190,13 +195,15 @@ def build_messages(
     history: Sequence[ChatMessage] = (),
     *,
     now: datetime | None = None,
+    facts: str | None = None,
 ) -> list[ChatMessage]:
     """System rules, then recent turns, then one user turn: the data block and the
     question. ``now`` is the user's local time: today's date, and the zone source dates
     are shown in."""
     recent = list(history)[-MAX_HISTORY_TURNS:]
     zone = now.tzinfo if now is not None and now.tzinfo is not None else UTC
-    user = f"{sources_block(sources, zone)}\n\nQuestion: {question.strip()}"
+    counted = f"<facts>{_neutralise(facts)}</facts>\n\n" if facts else ""
+    user = f"{sources_block(sources, zone)}\n\n{counted}Question: {question.strip()}"
     system = with_today(SYSTEM_PROMPT, now)
     return [ChatMessage(Role.SYSTEM, system), *recent, ChatMessage(Role.USER, user)]
 

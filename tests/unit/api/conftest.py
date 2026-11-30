@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
@@ -12,9 +13,11 @@ from fastapi.testclient import TestClient
 from api.deps import Container, get_container
 from api.main import create_app
 from core.config import Settings
+from core.domain.actions import ActionKind
 from core.domain.budget import SpendLimits
 from core.domain.integrations import REGISTRY
 from core.ports.integrations import ClientCredentials
+from core.services.actions import ActionService, LocalExecutor
 from core.services.admin import AdminService
 from core.services.answer import AnswerService
 from core.services.auth import AuthPolicy, AuthService
@@ -28,6 +31,7 @@ from core.services.search import SearchService
 from core.services.source_actions import ConnectorEntry, SourceActions
 from core.services.uploads import UploadService
 from core.services.workspaces import WorkspaceService
+from tests.fakes.actions import FakeActionAccess, FakeActionStore, FakeExecutor
 from tests.fakes.admin import InMemoryAdminStore
 from tests.fakes.auth import (
     FakeHasher,
@@ -51,7 +55,7 @@ from tests.fakes.models import FakeChatModel, FakeEmbedder, WordTokenizer
 from tests.fakes.rate_limit import InMemoryRateLimiter
 from tests.fakes.sources import InMemorySources
 from tests.fakes.storage import InMemoryBlobStore, InMemoryIndex
-from tests.fakes.system import FakeClock, FakeHealthProbe, FakeWorkerTrigger
+from tests.fakes.system import FakeClock, FakeHealthProbe, FakeWorkerTrigger, SequentialIds
 from tests.fakes.usage import InMemoryGenerations, InMemoryLedger
 from tests.fakes.workspaces import InMemoryWorkspaces
 
@@ -267,7 +271,25 @@ def workspaces(
 
 
 @pytest.fixture
+def linear_writes() -> FakeExecutor:
+    return FakeExecutor(frozenset({ActionKind.LINEAR_ISSUE_CREATE}))
+
+
+@pytest.fixture
+def agent_actions(linear_writes: FakeExecutor) -> ActionService:
+    clock = FakeClock(datetime.now(UTC))
+    access = FakeActionAccess()
+    access.connections = {"linear": UUID(int=1)}
+    access.capabilities = {("linear", "issue.create")}
+    return ActionService(
+        FakeActionStore(clock), [LocalExecutor(), linear_writes], FakeJobQueue(clock), clock,
+        SequentialIds(), access=access, limiter=InMemoryRateLimiter(clock),
+    )  # fmt: skip
+
+
+@pytest.fixture
 def app(
+    agent_actions: ActionService,
     probe: FakeHealthProbe,
     github: GitHubService,
     discord: DiscordService,
@@ -294,6 +316,7 @@ def app(
         uploads=uploads,
         search=search,
         answers=answers,
+        agent_actions=agent_actions,
         chats=chats,
         chat_history=ChatHistory(chats, FakeClock()),
         github=github,

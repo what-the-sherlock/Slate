@@ -22,6 +22,7 @@ from decimal import Decimal
 import structlog
 
 from core.adapters.factories import (
+    action_service,
     attachment_jobs,
     connected_sources,
     credential_store,
@@ -37,6 +38,7 @@ from core.adapters.factories import (
     s3_blob_store,
     workersai_embedder,
 )
+from core.adapters.postgres.actions import PostgresActionStore
 from core.adapters.postgres.admin import PostgresAuthEventLog
 from core.adapters.postgres.auth import PostgresAccountStore
 from core.adapters.postgres.chat import PostgresChatStore
@@ -54,7 +56,9 @@ from core.adapters.postgres.usage import PostgresGenerationStore, PostgresUsageL
 from core.adapters.system import SystemClock
 from core.config import Settings, get_settings
 from core.domain.github import CREDENTIAL_KIND as GITHUB_TOKEN
+from core.domain.jobs import Job
 from core.logs import configure_logging
+from core.services.actions import VERIFY_ACTION, handle_verify, housekeep_actions, recover_stuck
 from core.services.admin import sweep_auth_events
 from core.services.attachments import READ_ATTACHMENTS
 from core.services.backfill import BackfillReport, Provider, backfill_generation
@@ -107,6 +111,13 @@ def build_handlers(settings: Settings, uow: UnitOfWork) -> dict[str, Handler]:
     files = attachment_jobs(settings, uow, integration_service(settings, uow, {}))
     if files is not None:
         handlers[READ_ATTACHMENTS] = files.handle
+    # Settle actions whose outcome a provider never confirmed (ADR-0046).
+    actions = action_service(settings, uow, integration_service(settings, uow, {}))
+
+    async def verify(job: Job) -> None:
+        await handle_verify(actions, job.payload)
+
+    handlers[VERIFY_ACTION] = verify
     return handlers
 
 
@@ -162,6 +173,14 @@ async def housekeeping(settings: Settings, uow: UnitOfWork) -> None:
             log.info("connected_syncs_queued", count=queued)
     except Exception as e:
         log.warning("sweep_failed", sweep="connected_schedule", error_type=type(e).__name__)
+    try:
+        # Proposals past their 24 h expire; content of finished ones goes after 30 days.
+        await recover_stuck(PostgresActionStore(uow), PostgresJobQueue(uow), SystemClock())
+        expired, cleared = await housekeep_actions(PostgresActionStore(uow), SystemClock())
+        if expired or cleared:
+            log.info("actions_housekept", expired=expired, cleared=cleared)
+    except Exception as e:
+        log.warning("sweep_failed", sweep="actions", error_type=type(e).__name__)
     blobs = s3_blob_store(settings)
     if blobs is None:
         return

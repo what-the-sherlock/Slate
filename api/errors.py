@@ -15,7 +15,9 @@ from core.domain.errors import (
     BudgetExceeded,
     Conflict,
     ConnectorError,
+    NeedsCapability,
     NotFound,
+    OutcomeUnknown,
     PermissionDenied,
     RateLimited,
     ReconnectRequired,
@@ -38,6 +40,8 @@ STATUS_BY_ERROR: dict[type[AppError], int] = {
     UpstreamUnavailable: 503,
     BudgetExceeded: 402,
     ConnectorError: 502,
+    NeedsCapability: 409,  # the user can grant it from the action card
+    OutcomeUnknown: 504,
     ReconnectRequired: 409,  # before ConnectorError in the MRO walk: the user must act
 }
 

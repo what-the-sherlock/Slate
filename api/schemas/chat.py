@@ -42,6 +42,11 @@ class ChatBody(BaseModel):
         " and 'last week' mean (ADR-0031). Unknown zones fall back to UTC",
         examples=["Asia/Kolkata"],
     )
+    answers_question: UUID | None = Field(
+        default=None,
+        description="This message answers the agent's question (already recorded with"
+        " POST /questions/{id}/answer): the agent continues (ADR-0046)",
+    )
 
 
 class FeedbackBody(BaseModel):
@@ -102,13 +107,43 @@ class DoneEvent(BaseModel):
     mode: AnswerMode = Field(
         default="grounded",
         description="grounded: cited from sources; general: from general knowledge, not your"
-        " sources (label it); chat: small talk (ADR-0025)",
+        " sources (label it); chat: small talk (ADR-0025); agent: actions were prepared or"
+        " a question asked (ADR-0046)",
     )
     followups: list[str] = Field(
         default_factory=list[str],
         description="Up to three suggested next questions (grounded answers only). Optional"
         " in v1: older servers omit it",
     )
+
+
+class StepEvent(BaseModel):
+    v: Literal[1] = SSE_VERSION
+    n: int
+    tool: str
+    summary: str = Field(description="One sentence for the step trail; never tool output")
+
+
+class ProposalEvent(BaseModel):
+    v: Literal[1] = SSE_VERSION
+    action_id: UUID
+    plan_id: UUID
+    kind: str = Field(description="Fetch GET /actions/{action_id} to show its card")
+
+
+class QuestionOptionOut(BaseModel):
+    id: str
+    label: str
+    detail: str = ""
+
+
+class QuestionEvent(BaseModel):
+    v: Literal[1] = SSE_VERSION
+    question_id: UUID
+    plan_id: UUID
+    prompt: str
+    options: list[QuestionOptionOut]
+    allow_custom: bool
 
 
 class ErrorEvent(BaseModel):
@@ -129,6 +164,9 @@ class ChatEvents(BaseModel):
     citation: CitationEvent
     done: DoneEvent
     error: ErrorEvent
+    step: StepEvent
+    proposal: ProposalEvent
+    question: QuestionEvent
 
 
 # ---------------------------------------------------------------- history

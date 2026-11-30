@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import struct
 from collections.abc import AsyncIterator, Callable, Sequence
 
+from core.domain.agent import AgentMessage, ToolCall, ToolSpec, ToolTurn
 from core.domain.chat import ChatDelta, ChatMessage, Usage
 from core.domain.documents import Vector
 from core.domain.errors import UpstreamUnavailable
@@ -95,3 +97,30 @@ class FakeChatModel:
             yield ChatDelta(text[start : start + self._piece])
         tokens_in = sum(len(m.content.split()) for m in messages)
         yield Usage(model=self._model, tokens_in=tokens_in, tokens_out=len(text.split()))
+
+
+class ScriptedToolModel:
+    """Replays a script of ToolTurns (one per step), recording what it was sent."""
+
+    def __init__(self, turns: Sequence[ToolTurn], model: str = "gpt-4o-mini") -> None:
+        self._turns = list(turns)
+        self._model = model
+        self.requests: list[tuple[list[AgentMessage], list[str]]] = []
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    async def complete(
+        self, messages: Sequence[AgentMessage], tools: Sequence[ToolSpec], *, max_tokens: int
+    ) -> tuple[ToolTurn, Usage]:
+        self.requests.append((list(messages), [t.name for t in tools]))
+        turn = self._turns.pop(0) if self._turns else ToolTurn(text="Done.")
+        return turn, Usage(model=self._model, tokens_in=100, tokens_out=20)
+
+
+def call(name: str, n: int = 0, /, **args: object) -> ToolTurn:
+    """A step that calls one tool."""
+    return ToolTurn(
+        text="", calls=(ToolCall(id=f"c{n}-{name}", name=name, arguments=json.dumps(args)),)
+    )

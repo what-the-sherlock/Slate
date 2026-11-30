@@ -22,6 +22,7 @@ from core.domain.budget import SpendLimits
 from core.domain.documents import DocumentPreview, ScoredChunk, SearchFilters
 from core.domain.errors import RateLimited, UpstreamUnavailable, ValidationFailed
 from core.domain.ids import ChunkId, DocumentId, GenerationId, WorkspaceId
+from core.domain.issues import MAX_FACT_HITS, IssueFacts, IssueFilters
 from core.domain.principals import Principals
 from core.domain.search import (
     MAX_CHUNKS_PER_DOCUMENT,
@@ -281,6 +282,12 @@ class SearchService:
             return []
         return await self._index.anchored_chunks(
             identity.workspace_id, identity.principals, documents, query, k, SearchFilters()
+        )
+
+    async def issue_facts(self, identity: Identity, f: IssueFilters) -> IssueFacts:
+        """Structured Linear questions: matches and their exact count (ADR-0047)."""
+        return await self._index.issue_facts(
+            identity.workspace_id, identity.principals, identity.user_id, f, MAX_FACT_HITS
         )
 
     async def _record_query_embedding(self, ws: WorkspaceId, q: str) -> None:

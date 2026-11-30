@@ -65,7 +65,7 @@ def test_google_providers_carry_the_unverified_app_notice() -> None:
     assert {p.id for p in google} == {"gmail", "google_calendar", "google_drive"}
     assert all(p.notice == GOOGLE_UNVERIFIED_NOTICE for p in google)
     assert "portfolio" in GOOGLE_UNVERIFIED_NOTICE
-    assert "read-only" in GOOGLE_UNVERIFIED_NOTICE
+    assert "approve each action" in GOOGLE_UNVERIFIED_NOTICE
 
 
 def test_google_providers_are_read_only_and_require_their_scope_and_offline_access() -> None:
@@ -223,3 +223,18 @@ def test_any_connection_needing_reconnect_decides_the_state() -> None:
     assert connection_state([ConnectionStatus.CONNECTED]) is IntegrationState.CONNECTED
     both = [ConnectionStatus.CONNECTED, ConnectionStatus.NEEDS_RECONNECT]
     assert connection_state(both) is IntegrationState.NEEDS_RECONNECT
+
+
+def test_consent_for_a_google_capability_merges_earlier_grants() -> None:
+    from core.domain.integrations import consent_spec, has_capability
+
+    gmail = provider("gmail")
+    assert gmail.oauth is not None
+    cap = gmail.capabilities["draft"]
+    spec = consent_spec(gmail.oauth, ["openid"], cap)
+    assert spec.extra_params["include_granted_scopes"] == "true"
+    assert "https://www.googleapis.com/auth/gmail.compose" in spec.required_scopes
+    assert "https://www.googleapis.com/auth/gmail.readonly" in spec.scopes
+    assert not has_capability(gmail, ["https://www.googleapis.com/auth/gmail.readonly"], "draft")
+    assert has_capability(gmail, list(spec.scopes), "draft")
+    assert not has_capability(gmail, list(spec.scopes), "nope")
