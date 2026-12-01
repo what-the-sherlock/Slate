@@ -27,6 +27,7 @@ from api.schemas.actions import (
     PlanOut,
     QuestionOut,
     RetryBody,
+    SentOut,
     SessionActionsOut,
 )
 from api.security import CurrentIdentity, MutatingIdentity
@@ -99,6 +100,23 @@ async def approve(
         Approval(action_id, body.version, bytes.fromhex(body.payload_hash), body.confirmation),
     )
     return ActionOut.of(done, container.clock.now())
+
+
+@router.post(
+    "/actions/{action_id}/approve-and-send",
+    summary="Save an email draft and send it (needs a confirmation from /confirm)",
+    response_model=SentOut,
+)
+async def approve_and_send(
+    action_id: UUID, body: ApproveActionBody, identity: MutatingIdentity, actions: Actions,
+    container: Now,
+) -> SentOut:  # fmt: skip
+    draft, send = await actions.approve_and_send(
+        identity,
+        Approval(action_id, body.version, bytes.fromhex(body.payload_hash), body.confirmation),
+    )
+    now = container.clock.now()
+    return SentOut(draft=ActionOut.of(draft, now), send=ActionOut.of(send, now) if send else None)
 
 
 @router.post(

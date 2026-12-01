@@ -671,3 +671,16 @@ A sync that the inline time limit cut off now reports `partial` ("Synced N item(
 5. **GraphQL bodies decide** (`linear/graphql.py`). Only "entity not found" means missing; any unrecognised error stays an error.
 **Alternatives:** A live API lane (no chunk to cite, and it bypasses the ACL query). Asking the planner model for the filter (the plan's first idea; unreliable and paid). A facts table (a second place to keep visibility right).
 **Consequences:** Every Linear item re-embeds once. Questions about issue state may wait up to 15 s for a quick sync. "Finished" dates are UTC days. English phrasings only.
+
+## ADR-0048: One conversational agent instead of a question router; sending is approved in the chat
+**Status:** Accepted (2026-12-01, owner-approved). Behind `CHAT_AGENT` (off) until the conversation evals. Amends ADR-0022, ADR-0025, ADR-0031, ADR-0046 and ADR-0047.
+**Context:** In production, "can you create a draft email for me?" and "any imp email from NACL" both ended in "not enough evidence". A chain of gates (small talk, action regex and planner, issue regex, similarity, sentinel) decided what people meant before anything understood the message, and every rejection led to the same dead end. The agent's own clarifying question was thrown away by a handover. The stored dead end was replayed as history, so the model repeated it.
+**Decision:**
+1. **Every message goes to one agent** (`AgentService`), which replies, asks, uses read tools or prepares actions. Issue filters become a `find_issues` tool.
+2. **The server still decides what is allowed and true:** ACLs in SQL, exact totals, approvals, budget. The reply is checked before it is shown: only passage numbers whose text was given in this turn can be cited. A reply that found passages and cites none is sent back once, then shown as not from the user's sources.
+3. **No dead ends:** the last step must reply; `offer_choices` puts up to four buttons under a reply, and clicking one sends it. Failed answers stay out of history.
+4. **Trust:** an address inside a button Slate wrote isn't trusted because it was clicked.
+5. **Approval in the chat** (owner): a draft has **Approve and send** and **Keep as draft**. Sending asks twice, then waits 10 s with Undo, enforced by the server (`confirm`, `approve-and-send`). The Approvals page and sidebar item are gone.
+6. **Fallback:** if the model is down, the fixed pipeline answers; `CHAT_AGENT=false` restores it.
+**Alternatives:** More rules (each one is another gate). A separate intent classifier (one more place to be wrong). Streaming the reply token by token: rejected for now, because citations couldn't be checked before being shown.
+**Consequences:** Two or three model calls for a searched answer, and the reply appears once it is complete. Attachments not yet read are not read on demand here. Waiting proposals have no single list; they expire after 24 h.

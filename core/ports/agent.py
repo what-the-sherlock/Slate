@@ -23,6 +23,12 @@ class LiveTool(Protocol):
         ...
 
 
+class ConnectedApps(Protocol):
+    """What this user has connected, and what Slate may do there (context for the agent)."""
+
+    async def describe(self, identity: Identity) -> list[dict[str, object]]: ...
+
+
 class ReplyContext(Protocol):
     """A thread's live headers, for replying in it (Gmail; ADR-0046 §8.6)."""
 

@@ -29,9 +29,9 @@ import {
   stringList,
   useActionDetail,
   useApproveAction,
+  useApproveAndSend,
   useConfirmSend,
   useEditAction,
-  usePrepareSend,
   useRejectAction,
   useRetryAction,
   type ActionOut,
@@ -64,7 +64,7 @@ const PILL: Record<CardState, { variant: PillVariant; label: string }> = {
  * on screen, so an edit made elsewhere is refused instead of executed. Success text comes
  * from the verified result. Sending (risk "send") takes two steps and a 10 s Undo.
  */
-export function ActionCard({ action, compact = false, onDone, onRevise }: { action: ActionOut; compact?: boolean; onDone?: (a: ActionOut) => void; onRevise?: (prompt: string) => void }) {
+export function ActionCard({ action, compact = false, sent = false, onDone, onRevise }: { action: ActionOut; compact?: boolean; /** A send of this draft already exists. */ sent?: boolean; onDone?: (a: ActionOut) => void; onRevise?: (prompt: string) => void }) {
   const state = cardState(action);
   const approve = useApproveAction();
   const edit = useEditAction();
@@ -75,8 +75,11 @@ export function ActionCard({ action, compact = false, onDone, onRevise }: { acti
   const [countdown, setCountdown] = useState<number | null>(null);
   const confirmation = useRef<string | undefined>(undefined);
   const confirmSend = useConfirmSend();
+  const send = useApproveAndSend();
+  const draft = action.kind === "gmail.draft.create";
+  const invites = action.kind === "calendar.event.create" && stringList(action.payload?.attendees).length > 0;
   const [showTimeline, setShowTimeline] = useState(false);
-  const busy = approve.isPending || retry.isPending || state === "executing";
+  const busy = approve.isPending || retry.isPending || send.isPending || edit.isPending || state === "executing";
   const live = useRef<HTMLDivElement>(null);
   const connector = KIND_CONNECTOR[action.kind] ?? null;
   const pill = PILL[state];
@@ -97,6 +100,20 @@ export function ActionCard({ action, compact = false, onDone, onRevise }: { acti
   }, [countdown]);
 
   function run() {
+    if (draft) {
+      send.mutate({ ...action, confirmation: confirmation.current ?? "" }, {
+        onSuccess: ({ send: s }) => {
+          if (s?.status === "succeeded") toast.success(doneLabel(s));
+          else if (s) toast.error("Saved as a draft, but not sent.");
+        },
+        onError: (e) => toast.error(errorMessage(e)),
+      });
+      return;
+    }
+    if (action.status === "failed") {
+      retry.mutate({ id: action.id, confirmation: confirmation.current }, { onError: (e) => toast.error(errorMessage(e)) });
+      return;
+    }
     approve.mutate({ ...action, confirmation: confirmation.current }, {
       onSuccess: (done) => {
         onDone?.(done);
@@ -106,8 +123,19 @@ export function ActionCard({ action, compact = false, onDone, onRevise }: { acti
     });
   }
 
+  /** Create with or without telling the guests: the choice is part of what is approved. */
+  function createEvent(notify: boolean) {
+    edit.mutate({ id: action.id, version: action.version, changes: { send_updates: notify ? "all" : "none" } }, {
+      onSuccess: (saved) => approve.mutate(saved, {
+        onSuccess: (done) => { if (done.status === "succeeded") toast.success(doneLabel(done)); },
+        onError: (e) => toast.error(errorMessage(e)),
+      }),
+      onError: (e) => toast.error(errorMessage(e)),
+    });
+  }
+
   function onPrimary() {
-    if (action.risk === "send") {
+    if (action.risk === "send" || draft || invites) {
       setConfirming(true);
       return;
     }
@@ -115,7 +143,7 @@ export function ActionCard({ action, compact = false, onDone, onRevise }: { acti
   }
 
   function onKey(e: KeyboardEvent<HTMLElement>) {
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && state === "pending" && !editing && action.risk !== "send") {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && state === "pending" && !editing && !draft && !invites && action.risk !== "send") {
       e.preventDefault();
       run();
     }
@@ -158,7 +186,7 @@ export function ActionCard({ action, compact = false, onDone, onRevise }: { acti
       </header>
 
       {state === "succeeded" ? (
-        <Succeeded action={action} />
+        <Succeeded action={action} onSend={draft && !sent ? () => setConfirming(true) : undefined} />
       ) : (
         <div className="flex flex-col gap-3 px-4 py-3">
           <Banner action={action} state={state} />
@@ -176,7 +204,7 @@ export function ActionCard({ action, compact = false, onDone, onRevise }: { acti
       )}
 
       {confirming && countdown === null ? (
-        <SendConfirm action={action} onCancel={() => setConfirming(false)} busy={confirmSend.isPending} onConfirm={() => confirmSend.mutate(action, {
+        <SendConfirm action={action} onCancel={() => setConfirming(false)} busy={confirmSend.isPending || edit.isPending} onConfirm={() => invites ? (setConfirming(false), createEvent(true)) : confirmSend.mutate(action, {
           onSuccess: (c) => {
             confirmation.current = c.confirmation;
             setConfirming(false);
@@ -196,7 +224,11 @@ export function ActionCard({ action, compact = false, onDone, onRevise }: { acti
             onPrimary={onPrimary}
             onEdit={() => setEditing(true)}
             onReject={() => reject.mutate(action.id, { onError: (e) => toast.error(errorMessage(e)) })}
-            onRetry={() => retry.mutate(action.id, { onError: (e) => toast.error(errorMessage(e)) })}
+            onRetry={() => action.risk === "send" ? setConfirming(true) : retry.mutate({ id: action.id }, { onError: (e) => toast.error(errorMessage(e)) })}
+            onSecondary={draft ? () => approve.mutate(action, {
+              onSuccess: (d) => { if (d.status === "succeeded") toast.success(doneLabel(d)); },
+              onError: (e) => toast.error(errorMessage(e)),
+            }) : invites ? () => createEvent(false) : undefined}
           />
           {onRevise && (state === "pending" || state === "stale") && action.risk !== "send" ? (
             <Button size="sm" variant="ghost" onClick={() => onRevise(`Change the ${(KIND_LABEL[action.kind] ?? "proposal").toLowerCase()} "${titleOf(action)}": `)}>
@@ -460,52 +492,68 @@ function SuggestedRecipients({ action, addresses }: { action: ActionOut; address
 
 // ---------------------------------------------------------------- controls
 
-function Actions({ action, state, busy, onPrimary, onEdit, onReject, onRetry }: {
+function Actions({ action, state, busy, onPrimary, onSecondary, onEdit, onReject, onRetry }: {
+  onSecondary?: () => void;
   action: ActionOut; state: CardState; busy: boolean; onPrimary: () => void; onEdit: () => void; onReject: () => void; onRetry: () => void;
 }) {
   if (state === "rejected" || state === "superseded" || state === "expired") return null;
   if (state === "unknown") {
     return <span className="inline-flex items-center gap-1.5 text-caption text-fg-muted"><RefreshCw className="size-3 animate-spin motion-reduce:animate-none" /> Confirming with the provider</span>;
   }
+  if (state === "succeeded") return null;
   if (state === "failed") {
     return (
       <>
-        <Button size="sm" onClick={onRetry} loading={busy}><RefreshCw /> Try again</Button>
+        <Button size="sm" onClick={onRetry} loading={busy}><RefreshCw /> {action.risk === "send" ? "Try sending again" : "Try again"}</Button>
         <Button size="sm" variant="ghost" onClick={onEdit}><Pencil /> Edit</Button>
-        <Button size="sm" variant="ghost" onClick={onReject}><X /> Cancel</Button>
+        <Button size="sm" variant="ghost" onClick={onReject}><X /> Discard</Button>
       </>
     );
   }
   const can = state === "pending";
   return (
     <>
-      <Button size="sm" onClick={onPrimary} disabled={!can || busy} loading={busy} title={can ? "⌘/Ctrl + Enter" : action.blocked ?? undefined}>
-        {approveLabel(action)}
+      <Button size="sm" onClick={onPrimary} disabled={!can || busy} loading={busy} title={can ? undefined : action.blocked ?? undefined}>
+        {action.kind === "calendar.event.create" && onSecondary ? "Create and invite" : approveLabel(action)}
       </Button>
+      {onSecondary ? (
+        <Button size="sm" variant="secondary" onClick={onSecondary} disabled={!can || busy}>
+          {action.kind === "gmail.draft.create" ? "Keep as draft" : "Create without inviting"}
+        </Button>
+      ) : null}
       {fieldsFor(action).some((f) => f.editable) ? (
         <Button size="sm" variant="ghost" onClick={onEdit} disabled={busy || !action.payload}><Pencil /> Edit</Button>
       ) : null}
-      <Button size="sm" variant="ghost" onClick={onReject} disabled={busy}><X /> Cancel</Button>
+      <Button size="sm" variant="ghost" onClick={onReject} disabled={busy}><X /> Discard</Button>
     </>
   );
 }
 
+/** The second confirmation: who gets it, what, and that it can't be taken back. */
 function SendConfirm({ action, busy, onCancel, onConfirm }: { action: ActionOut; busy: boolean; onCancel: () => void; onConfirm: () => void }) {
-  const recipients = [...stringList(action.payload?.to), ...stringList(action.payload?.cc), ...stringList(action.payload?.bcc)];
-  const [typed, setTyped] = useState("");
-  const guests = typeof action.payload?.guests === "number" ? action.payload.guests : 0;
-  const needed = String(recipients.length || guests || 1);
+  const p = action.payload ?? {};
+  const email = action.kind.startsWith("gmail.");
+  const event = action.kind === "calendar.event.create";
+  const to = event ? stringList(p.attendees) : stringList(p.to);
+  const cc = [...stringList(p.cc), ...stringList(p.bcc)];
   return (
-    <div role="alertdialog" aria-label="Confirm sending" className="flex flex-col gap-2 border-t border-border bg-warning-subtle px-4 py-3 animate-in fade-in duration-150">
-      <p className="text-ui font-medium text-fg">This sends now and can&apos;t be undone after 10 seconds.</p>
-      {recipients.length ? <p className="text-caption text-fg-muted">To {recipients.join(", ")}</p> : null}
-      <label className="flex items-center gap-2 text-caption text-fg-muted">
-        Type {needed} (the number of recipients) to confirm
-        <input value={typed} onChange={(e) => setTyped(e.target.value.trim())} inputMode="numeric" aria-label="Recipient count" className="h-7 w-14 rounded-md border border-border-input bg-bg px-2 text-ui text-fg" />
-      </label>
+    <div role="alertdialog" aria-label="Confirm" className="flex flex-col gap-2 border-t border-border bg-warning-subtle px-4 py-3 animate-in fade-in duration-150 motion-reduce:animate-none">
+      <p className="text-ui font-semibold text-fg">{email ? "Send this email?" : event ? "Create it and invite these people?" : `${approveLabel(action)}?`}</p>
+      {to.length ? (
+        <p className="text-caption break-words text-fg-body">
+          To {to.join(", ")}
+          {cc.length ? `, cc ${cc.join(", ")}` : ""}
+          {" · "}&ldquo;{titleOf(action)}&rdquo;
+        </p>
+      ) : null}
+      <p className="text-caption text-fg-muted">{email ? "It can't be unsent. You get 10 seconds to undo." : "They'll be told straight away."}</p>
       <div className="flex gap-2">
-        <Button size="sm" variant="danger" disabled={typed !== needed} loading={busy} onClick={onConfirm}>{approveLabel(action)}</Button>
-        <Button size="sm" variant="ghost" onClick={onCancel}>Back</Button>
+        <Button size="sm" variant="danger" loading={busy} onClick={onConfirm}>
+          {email ? "Yes, send it" : event ? "Yes, invite them" : "Yes"}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onCancel} autoFocus>
+          Go back
+        </Button>
       </div>
     </div>
   );
@@ -521,8 +569,7 @@ function Undo({ seconds, onUndo }: { seconds: number; onUndo: () => void }) {
   );
 }
 
-function Succeeded({ action }: { action: ActionOut }) {
-  const prepareSend = usePrepareSend();
+function Succeeded({ action, onSend }: { action: ActionOut; onSend?: () => void }) {
   const url = typeof action.result?.url === "string" ? action.result.url : null;
   const external = typeof action.result?.external_id === "string" ? action.result.external_id : null;
   return (
@@ -539,14 +586,9 @@ function Succeeded({ action }: { action: ActionOut }) {
           {external && action.kind !== "text.prepare" && !doneLabel(action).includes(external) ? ` · ${external}` : ""}
         </p>
       </div>
-      {action.kind === "gmail.draft.create" ? (
-        <Button
-          size="sm"
-          variant="secondary"
-          loading={prepareSend.isPending}
-          onClick={() => prepareSend.mutate(action.id, { onError: (e) => toast.error(errorMessage(e)) })}
-        >
-          Send…
+      {onSend ? (
+        <Button size="sm" onClick={onSend}>
+          Send
         </Button>
       ) : null}
       {url ? (

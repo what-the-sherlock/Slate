@@ -34,8 +34,9 @@ class OpenAIToolModel:
         return self._model
 
     async def complete(
-        self, messages: Sequence[AgentMessage], tools: Sequence[ToolSpec], *, max_tokens: int
-    ) -> tuple[ToolTurn, Usage]:
+        self, messages: Sequence[AgentMessage], tools: Sequence[ToolSpec], *, max_tokens: int,
+        allow_tools: bool = True,
+    ) -> tuple[ToolTurn, Usage]:  # fmt: skip
         payload: list[Any] = [_message(m) for m in messages]
         specs: list[Any] = [_tool(t) for t in tools]
         try:
@@ -46,6 +47,7 @@ class OpenAIToolModel:
                 temperature=0.1,
                 tools=specs if specs else openai.omit,
                 parallel_tool_calls=False if specs else openai.omit,
+                tool_choice="none" if specs and not allow_tools else openai.omit,
             )
         except openai.RateLimitError as e:
             raise RateLimited("The AI service is busy. Try again shortly.") from e

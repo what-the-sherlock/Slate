@@ -53,8 +53,10 @@ class ToolModel(Protocol):
     def model(self) -> str: ...
 
     async def complete(
-        self, messages: Sequence[AgentMessage], tools: Sequence[ToolSpec], *, max_tokens: int
-    ) -> tuple[ToolTurn, Usage]:
-        """The model's next step: tool calls, or final text. Raises UpstreamUnavailable,
+        self, messages: Sequence[AgentMessage], tools: Sequence[ToolSpec], *, max_tokens: int,
+        allow_tools: bool = True,
+    ) -> tuple[ToolTurn, Usage]:  # fmt: skip
+        """The model's next step: tool calls, or final text (always text when
+        ``allow_tools`` is False: the last step must reply). Raises UpstreamUnavailable,
         RateLimited."""
         ...

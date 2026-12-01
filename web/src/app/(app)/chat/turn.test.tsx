@@ -56,7 +56,7 @@ describe("TurnView", () => {
 
   it("abstaining offers Rephrase and Clear filters, with the same wording for everyone", () => {
     const a = show(done({ text: "" }, { abstained: true }), actions(), { filtersActive: true });
-    expect(screen.getByText("Not enough evidence to answer this")).toBeInTheDocument();
+    expect(screen.getByText("I couldn't answer that from what I found")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Rephrase/ }));
     expect(a.onRephrase).toHaveBeenCalledWith("How much leave?");
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
@@ -125,7 +125,7 @@ describe("TurnView", () => {
 
   it("shows follow-ups as a labelled list", () => {
     show(done({}, { followups: ["Who approves leave?"] }));
-    expect(screen.getByText("Follow-ups")).toBeInTheDocument();
+    expect(screen.getByText("Suggestions")).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "Suggested follow-up questions" })).toBeInTheDocument();
   });
 });

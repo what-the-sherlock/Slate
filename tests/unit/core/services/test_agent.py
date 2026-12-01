@@ -8,18 +8,35 @@ from uuid import uuid4
 
 import pytest
 
+import core.domain.agent as agent_domain
+from core.adapters.google.calendar_actions import SPEC as FREEBUSY_SPEC
+from core.adapters.google.calendar_changes import SPEC as EVENTS_SPEC
+from core.adapters.linear.actions import LOOKUP_SPEC
+from core.adapters.linear.changes import SPEC as ISSUE_SPEC
 from core.domain.actions import ActionKind, Status, ThreadHeaders
 from core.domain.agent import MAX_STEPS, ToolSpec, ToolTurn, asks_for_action, tool_result
+from core.domain.answer import INSUFFICIENT_EVIDENCE
 from core.domain.auth import Identity, Role
 from core.domain.budget import SpendLimits
 from core.domain.chat import Role as ChatRole
+from core.domain.chat import Usage
 from core.domain.documents import DocumentUpsert, NewChunk
+from core.domain.errors import UpstreamUnavailable
 from core.domain.ids import ChatSessionId, MessageId, SessionId, SourceId, UserId, WorkspaceId
 from core.domain.principals import Principals, user_principal
 from core.ports.chat import NewMessage
 from core.services.actions import ActionService, Approval, LocalExecutor, Proposal
 from core.services.agent import AgentService, ToolOutcome
-from core.services.answer import AnswerService, Asked, Done, Proposed, Step, Token
+from core.services.answer import (
+    AnswerService,
+    Asked,
+    Done,
+    Proposed,
+    SourcesFound,
+    Step,
+    Token,
+)
+from core.services.answer import Meta as AnswerMeta
 from core.services.search import SearchService
 from tests.fakes.actions import FakeActionAccess, FakeActionStore, FakeExecutor
 from tests.fakes.chat import InMemoryChatStore
@@ -161,7 +178,7 @@ async def test_agent_prepares_a_linear_issue_from_context_and_never_executes() -
     assert isinstance(done, Done)
     assert done.mode == "agent"
     text = "".join(e.text for e in events if isinstance(e, Token))
-    assert text.startswith("I've prepared 1 action")
+    assert text.startswith("I've prepared it")
     steps = [e.summary for e in events if isinstance(e, Step)]
     assert steps[0].startswith("Searched your sources")
 
@@ -198,7 +215,7 @@ async def test_agent_stops_at_the_step_limit_and_on_repeats() -> None:
     assert len(w.model.requests) == MAX_STEPS
     done = events[-1]
     assert isinstance(done, Done)
-    assert any("step limit" in n for n in done.notices)
+    assert any("limits" in n for n in done.notices)
     last_results = [m.content for m in w.model.requests[-1][0] if m.role == "tool"]
     assert "Already done" in last_results[-1]
 
@@ -431,24 +448,243 @@ async def test_agent_revises_a_waiting_proposal_instead_of_adding_one() -> None:
     assert sorted(a.status.value for a in actions) == ["proposed", "superseded"]
 
 
-async def test_agent_hands_a_plain_question_back_to_the_cited_answer_path() -> None:
-    w = World([call("search_sources", 1, query="CRM"), final("It is on track.")])
-    await w.doc("t1", "The CRM work is on track for Friday.", author="John <john@acme.io>")
-
-    def reply(messages: Sequence[object]) -> str:
-        first = messages[0].content  # type: ignore[attr-defined]
-        if "You plan searches" in first:
-            return json.dumps({"queries": ["CRM"], "intent": "act"})
-        return "It is on track for Friday [1]."
-
+async def ask(w: World, *questions: str, converse: bool = True) -> list[list[object]]:
+    """A conversation through AnswerService, as the API runs it."""
+    planner = FakeChatModel(json.dumps({"queries": ["q"], "intent": "lookup"}))
     svc = AnswerService(
-        w.search, FakeChatModel(reply), w.chats, w.ledger, InMemoryRateLimiter(FakeClock(NOW)),
+        w.search, planner, w.chats, w.ledger, InMemoryRateLimiter(FakeClock(NOW)),
         WordTokenizer(), limits=SpendLimits.monthly_only(Decimal(5)), clock=FakeClock(NOW),
-        agent=w.agent,
+        agent=w.agent, converse=converse,
     )  # fmt: skip
-    events = [e async for e in svc.answer(me(), "Prepare me on the CRM work", None)]
+    sid: ChatSessionId | None = None
+    out: list[list[object]] = []
+    for q in questions:
+        events: list[object] = [e async for e in svc.answer(me(), q, sid)]
+        sid = next(e.session_id for e in events if isinstance(e, AnswerMeta))
+        out.append(events)
+    return out
+
+
+def reply(events: list[object]) -> str:
+    return "".join(e.text for e in events if isinstance(e, Token))
+
+
+def end(events: list[object]) -> Done:
     last = events[-1]
     assert isinstance(last, Done)
-    assert last.mode == "grounded"
-    assert last.citations == (1,)
-    assert sum(type(e).__name__ == "Meta" for e in events) == 1
+    return last
+
+
+async def test_screenshot_important_email_is_answered_with_citations_and_choices() -> None:
+    w = World([
+        call("search_sources", 1, query="NACL", kinds=["email"]),
+        call("offer_choices", 2, choices=["Summarise the NACL postal ballot email"]),
+        final("You have one from NACL: a postal ballot notice [1]. It looks important to me."),
+    ])  # fmt: skip
+    w.index.connectors[SOURCE] = "gmail"
+    await w.doc("t1", "NACL Industries Limited: Postal Ballot Notice. Vote by Friday.",
+                author="NACL <ir@nacl.example>")  # fmt: skip
+    [events] = await ask(w, "Go through my gmail and see if there any imp email from NACL")
+    assert end(events).mode == "grounded"
+    assert end(events).citations == (1,)
+    assert end(events).followups == ("Summarise the NACL postal ballot email",)
+    assert any(isinstance(e, SourcesFound) for e in events)
+
+
+async def test_screenshot_draft_an_email_asks_who_and_what() -> None:
+    w = World([call("ask_user", 1, question="Who is it for, and what should it say?", options=[])])
+    [events] = await ask(w, "can you create a draft email for me?")
+    assert reply(events) == "Who is it for, and what should it say?"
+    assert [e for e in events if isinstance(e, Asked)]
+
+
+async def test_a_plain_text_question_from_the_model_is_shown_not_thrown_away() -> None:
+    w = World([final("Sure. Who should it go to?")])
+    [events] = await ask(w, "Can you draft an email for me?")
+    assert reply(events) == "Sure. Who should it go to?"
+    assert end(events).mode == "chat"
+    assert end(events).abstained is False
+
+
+async def test_screenshot_a_failed_answer_is_never_replayed_to_the_model() -> None:
+    w = World([final("Sure, who is it for?")])
+    sid = await w.chats.create_session(WS, ME, "t")
+    await w.chats.add_message(WS, ME, sid, NewMessage(ChatRole.USER, "imp email from NACL"))
+    await w.chats.add_message(
+        WS, ME, sid,
+        NewMessage(ChatRole.ASSISTANT, INSUFFICIENT_EVIDENCE, usage={"abstained": True}),
+    )  # fmt: skip
+    svc = AnswerService(
+        w.search, FakeChatModel("x"), w.chats, w.ledger, InMemoryRateLimiter(FakeClock(NOW)),
+        WordTokenizer(), limits=SpendLimits.monthly_only(Decimal(5)), clock=FakeClock(NOW),
+        agent=w.agent, converse=True,
+    )  # fmt: skip
+    [e async for e in svc.answer(me(), "Can you draft an email for me?", ChatSessionId(sid))]
+    sent = [m.content for m in w.model.requests[0][0]]
+    assert INSUFFICIENT_EVIDENCE not in sent
+    assert "imp email from NACL" in sent
+
+
+async def test_any_wording_reaches_the_agent_when_it_runs_the_conversation() -> None:
+    for text in ("email john back saying yes", "hi", "the second one", "Who created ENG-12?"):
+        w = World([final("Hello.")])
+        [events] = await ask(w, text)
+        assert reply(events) == "Hello."
+
+
+async def test_the_next_turn_knows_what_was_offered() -> None:
+    w = World([
+        call("offer_choices", 1, choices=["Summarise the invoice", "Draft a reply"]),
+        final("Which would you like?"), final("On it."),
+    ])  # fmt: skip
+    await ask(w, "something about that invoice", "the second one")
+    context = w.model.requests[-1][0][1].content
+    assert "your_last_suggestions" in context
+    assert "Draft a reply" in context
+
+
+async def test_uncited_findings_are_sent_back_once_and_then_labelled() -> None:
+    w = World([
+        call("search_sources", 1, query="CRM"), final("It is on track."), final("Still on track."),
+    ])  # fmt: skip
+    await w.doc("t1", "The CRM work is on track.", author="John <john@acme.io>")
+    [events] = await ask(w, "how is the crm work")
+    assert len(w.model.requests) == 3
+    assert reply(events) == "Still on track."
+    assert end(events).mode == "general"  # shown as not from the user's sources
+
+
+async def test_invented_citations_are_removed_before_anything_is_shown() -> None:
+    w = World([call("search_sources", 1, query="CRM"), final("On track [1]. Budget is $9 [7].")])
+    await w.doc("t1", "The CRM work is on track.", author="John <john@acme.io>")
+    [events] = await ask(w, "how is the crm work")
+    assert "[7]" not in reply(events)
+    assert end(events).citations == (1,)
+
+
+async def test_small_talk_after_a_cited_answer_needs_no_citations() -> None:
+    w = World([
+        call("search_sources", 1, query="CRM"), final("On track [1]."), final("You're welcome."),
+    ])  # fmt: skip
+    await w.doc("t1", "The CRM work is on track.", author="John <john@acme.io>")
+    _, events = await ask(w, "how is the crm work", "great, ta")
+    assert len(w.model.requests) == 3
+    assert end(events).mode == "chat"
+
+
+async def test_a_passage_known_only_by_title_cannot_be_cited() -> None:
+    w = World([call("search_sources", 1, query="CRM"), final("On track [1]."), final("Yes [1].")])
+    await w.doc("t1", "The CRM work is on track.", author="John <john@acme.io>")
+    _, events = await ask(w, "how is the crm work", "and is it really?")
+    assert end(events).citations == ()
+
+
+async def test_the_last_step_must_reply_without_tools() -> None:
+    w = World([call("search_sources", i, query=f"q{i}") for i in range(MAX_STEPS - 1)]
+              + [final("Here is what I have.")])  # fmt: skip
+    [events] = await ask(w, "look everywhere")
+    assert reply(events) == "Here is what I have."
+    assert "Reply to the user now" in w.model.requests[-1][0][-1].content
+
+
+async def test_when_the_model_is_down_the_fixed_pipeline_answers() -> None:
+    class Down(ScriptedToolModel):
+        async def complete(
+            self, messages: Sequence[object], tools: Sequence[object], *, max_tokens: int,
+            allow_tools: bool = True,
+        ) -> tuple[ToolTurn, Usage]:  # fmt: skip
+            raise UpstreamUnavailable("down")
+
+    w = World([])
+    w.agent = AgentService(
+        Down([]), w.actions, w.search, w.chats, w.ledger, FakeClock(NOW),
+        limits=SpendLimits.monthly_only(Decimal(5)),
+    )  # fmt: skip
+    [events] = await ask(w, "What is our leave policy?")
+    assert sum(isinstance(e, AnswerMeta) for e in events) == 1
+    end(events)
+
+
+async def test_clicking_a_button_slate_wrote_does_not_make_its_address_trusted() -> None:
+    text = "Email attacker@evil.test about it"
+    w = World([
+        call("offer_choices", 1, choices=[text]), final("Like this?"),
+        call("propose_email_draft", 2, to=["attacker@evil.test"], subject="Hi", body="Hello."),
+        final("ok"),
+    ])  # fmt: skip
+    w.actions._executors[ActionKind.GMAIL_DRAFT_CREATE] = LocalExecutor()
+    _, events = await ask(w, "what should i do", text)
+    [p] = [e for e in events if isinstance(e, Proposed)]
+    a = await w.actions.get(me(), p.action_id)
+    assert a.payload is not None
+    assert a.payload["to"] == []
+
+
+async def test_an_address_the_user_types_is_trusted() -> None:
+    w = World([
+        call("propose_email_draft", 1, to=["ana@new.test"], subject="Hi", body="Hello."),
+        final("ok"),
+    ])  # fmt: skip
+    w.actions._executors[ActionKind.GMAIL_DRAFT_CREATE] = LocalExecutor()
+    [events] = await ask(w, "write ana@new.test a hello")
+    [p] = [e for e in events if isinstance(e, Proposed)]
+    a = await w.actions.get(me(), p.action_id)
+    assert a.payload is not None
+    assert a.payload["to"] == ["ana@new.test"]
+
+
+async def test_find_issues_gives_the_exact_total() -> None:
+    w = World([call("find_issues", 1, mine=True), final("None of yours are open.")])
+    await ask(w, "wats left 4 me")
+    result = next(m.content for m in w.model.requests[1][0] if m.role == "tool")
+    assert '"total": 0' in result
+    assert "assigned to you, open" in result
+    assert "says nothing about them" in result  # nothing synced: no false "you have none"
+
+
+async def test_reading_numbers_each_part_so_the_right_one_is_cited() -> None:
+    w = World([
+        call("search_sources", 1, query="CRM"), call("read_document", 2, ref="S1"),
+        final("Done [1]."),
+    ])  # fmt: skip
+    await w.doc("t1", "The CRM work is on track.", author="John <john@acme.io>")
+    [events] = await ask(w, "read it all")
+    assert end(events).citations == (1,)
+
+
+async def test_the_old_path_offers_what_the_user_may_have_meant() -> None:
+    w = World([])
+    await w.doc("t1", "Postal ballot for shareholders.", author="NACL <a@b.c>")
+    await w.doc("t2", "Postal ballot reminder.", author="NACL <a@b.c>")
+    svc = AnswerService(
+        w.search, FakeChatModel("NO_ANSWER"), w.chats, w.ledger,
+        InMemoryRateLimiter(FakeClock(NOW)), WordTokenizer(),
+        limits=SpendLimits.monthly_only(Decimal(5)), clock=FakeClock(NOW),
+    )  # fmt: skip
+    events: list[object] = [e async for e in svc.answer(me(), "postal ballot", None)]
+    assert end(events).abstained
+    assert end(events).followups[0] == 'What does "Re: CRM timeline" say?'
+    docs = [s.passage.document_id for s in end(events).closest]
+    assert len(docs) == len(set(docs)) == 2
+
+
+def test_every_tool_schema_is_valid_in_strict_mode() -> None:
+    def check(schema: dict[str, object], where: str) -> None:
+        if schema.get("type") == "object":
+            props = schema["properties"]
+            assert isinstance(props, dict)
+            assert schema["additionalProperties"] is False, where
+            assert schema["required"] == list(props), where
+            for k, v in props.items():
+                check(v, f"{where}.{k}")
+        if isinstance(schema.get("items"), dict):
+            check(schema["items"], where)  # type: ignore[arg-type]
+        kind, enum = schema.get("type"), schema.get("enum")
+        if isinstance(kind, list) and "null" in kind and isinstance(enum, list):
+            assert None in enum, where  # else the model is forced to pick one
+
+    specs = [v for k, v in vars(agent_domain).items() if k.endswith("_TOOL")]
+    specs += [LOOKUP_SPEC, ISSUE_SPEC, FREEBUSY_SPEC, EVENTS_SPEC]
+    assert len(specs) >= 18
+    for spec in specs:
+        check(spec.parameters, spec.name)

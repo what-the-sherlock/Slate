@@ -136,6 +136,7 @@ ignore_imports = [
     "evals.load -> core.adapters.**",
     "evals.run -> core.adapters.**",
     "evals.answers -> core.adapters.**",
+    "evals.conversations -> core.adapters.**",
 ]
 
 [[tool.importlinter.contracts]]
@@ -164,5 +165,6 @@ ignore_imports = [
     "evals.load -> core.adapters.**",
     "evals.run -> core.adapters.**",
     "evals.answers -> core.adapters.**",
+    "evals.conversations -> core.adapters.**",
 ]
 allow_indirect_imports = true

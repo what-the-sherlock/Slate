@@ -22,7 +22,6 @@ export type ActionStatus = ActionOut["status"];
 export const actionKeys = {
   all: ["actions"] as const,
   session: (id: string | null) => ["actions", "session", id] as const,
-  pending: ["actions", "pending"] as const,
   detail: (id: string) => ["actions", "detail", id] as const,
 };
 
@@ -34,17 +33,6 @@ export function useSessionActions(sessionId: string | null) {
     queryFn: async () =>
       unwrap(await api.GET("/api/v1/chat/sessions/{session_id}/actions", { params: { path: { session_id: sessionId! } } })),
     staleTime: 30_000,
-  });
-}
-
-/** The approvals inbox. Fetched on focus only: no polling (Neon compute budget). */
-export function usePendingActions(enabled = true) {
-  return useQuery({
-    queryKey: actionKeys.pending,
-    enabled,
-    queryFn: async () => unwrap(await api.GET("/api/v1/actions", { params: { query: { limit: 50 } } })),
-    staleTime: 60_000,
-    refetchOnWindowFocus: true,
   });
 }
 
@@ -65,7 +53,6 @@ function useStore() {
     qc.setQueriesData<SessionActions>({ queryKey: ["actions", "session"] }, (old) =>
       old ? { ...old, actions: old.actions.map((a) => byId.get(a.id) ?? a) } : old,
     );
-    void qc.invalidateQueries({ queryKey: actionKeys.pending });
     for (const a of list) void qc.invalidateQueries({ queryKey: actionKeys.detail(a.id) });
   };
 }
@@ -114,20 +101,26 @@ export function useRejectAction() {
   });
 }
 
-/** Sending a saved draft is its own action, started only by the user (ADR-0046 §9.2). */
-export function usePrepareSend() {
+/** "Approve and send": saves the draft, then sends it, after the server's confirmation. */
+export function useApproveAndSend() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (draftId: string) =>
-      unwrap(await api.POST("/api/v1/actions/{action_id}/send", { params: { path: { action_id: draftId } } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: actionKeys.all }),
+    mutationFn: async (a: Pick<ActionOut, "id" | "version" | "payload_hash"> & { confirmation: string }) =>
+      unwrap(
+        await api.POST("/api/v1/actions/{action_id}/approve-and-send", {
+          params: { path: { action_id: a.id } },
+          body: { version: a.version, payload_hash: a.payload_hash, confirmation: a.confirmation },
+        }),
+      ),
+    onSettled: () => void qc.invalidateQueries({ queryKey: actionKeys.all }),
   });
 }
 
 export function useRetryAction() {
   const store = useStore();
   return useMutation({
-    mutationFn: async (id: string) => unwrap(await api.POST("/api/v1/actions/{action_id}/retry", { params: { path: { action_id: id } } })),
+    mutationFn: async ({ id, confirmation }: { id: string; confirmation?: string }) =>
+      unwrap(await api.POST("/api/v1/actions/{action_id}/retry", { params: { path: { action_id: id } }, body: confirmation ? { confirmation } : undefined })),
     onSuccess: store,
   });
 }
@@ -211,13 +204,13 @@ export const KIND_CONNECTOR: Record<string, string | null> = {
 export function approveLabel(a: Pick<ActionOut, "kind">): string {
   switch (a.kind) {
     case "text.prepare":
-      return "Mark as done";
+      return "Keep";
     case "linear.issue.create":
       return "Create issue";
     case "linear.issue.update":
       return "Update issue";
     case "gmail.draft.create":
-      return "Save draft";
+      return "Approve and send";
     case "gmail.draft.send":
       return "Send";
     case "calendar.event.create":

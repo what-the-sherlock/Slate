@@ -154,6 +154,11 @@ class ApproveActionBody(ApproveBody):
     )
 
 
+class SentOut(BaseModel):
+    draft: ActionOut
+    send: ActionOut | None = Field(description="Null when the draft itself couldn't be saved")
+
+
 class RetryBody(BaseModel):
     confirmation: str | None = Field(default=None, max_length=2000)
 

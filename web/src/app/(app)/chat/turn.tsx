@@ -42,6 +42,8 @@ export interface TurnActions {
   onClearFilters?: () => void;
   /** Agent turns (ADR-0046): the chat's session, and how a ChoiceCard answer is sent. */
   sessionId?: string | null;
+  /** A suggestion was clicked: it is sent (owner decision, ADR-0048). */
+  onSuggest?: (message: string) => void;
   onAnswer?: (answer: ChoiceAnswer) => void;
 }
 
@@ -248,8 +250,8 @@ function AssistantMessage({
         <SourceCards turn={turn} onOpen={(n) => onOpenSource(turn, n)} />
       ) : null}
 
-      {turn.stage === "done" && isLast && mode === "grounded" && !abstained ? (
-        <FollowUps questions={turn.done?.followups ?? []} onPick={actions.onRephrase} />
+      {turn.stage === "done" && isLast && !threadBusy ? (
+        <FollowUps title={abstained ? "Did you mean" : "Suggestions"} questions={turn.done?.followups ?? []} onPick={actions.onSuggest ?? actions.onRephrase} />
       ) : null}
     </div>
   );
@@ -257,15 +259,15 @@ function AssistantMessage({
 
 /**
  * Suggested next questions under the latest grounded answer (P2-1). Like the starter
- * cards, a click fills the composer and never sends, so nothing is spent by accident.
+ * cards do, but a click sends it: the user is continuing the conversation.
  */
-function FollowUps({ questions, onPick }: { questions: string[]; onPick: (question: string) => void }) {
+function FollowUps({ title, questions, onPick }: { title: string; questions: string[]; onPick: (question: string) => void }) {
   if (questions.length === 0) return null;
   return (
     <section className="flex flex-col animate-in fade-in duration-200 motion-reduce:animate-none">
-      <h3 className="mb-1 text-caption font-medium text-fg-subtle">Follow-ups</h3>
+      <h3 className="mb-1 text-caption font-medium text-fg-subtle">{title}</h3>
       <ul className="divide-y divide-border" aria-label="Suggested follow-up questions">
-        {questions.slice(0, 3).map((q) => (
+        {questions.slice(0, 4).map((q) => (
           <li key={q}>
             <button
               type="button"
@@ -390,8 +392,8 @@ function Insufficient({ turn, filtersActive, actions }: { turn: Turn; filtersAct
       <div className="flex gap-3">
         <CircleHelp className="mt-0.5 size-4 shrink-0 text-fg-muted" aria-hidden="true" />
         <div>
-          <p className="text-ui font-semibold text-fg">Not enough evidence to answer this</p>
-          <p className="text-body text-fg-muted">I couldn&apos;t find passages that answer this question in the sources available to you.</p>
+          <p className="text-ui font-semibold text-fg">I couldn&apos;t answer that from what I found</p>
+          <p className="text-body text-fg-muted">Tell me a little more, or pick something close.</p>
         </div>
       </div>
       {turn.sources.length ? (

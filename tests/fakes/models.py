@@ -112,8 +112,9 @@ class ScriptedToolModel:
         return self._model
 
     async def complete(
-        self, messages: Sequence[AgentMessage], tools: Sequence[ToolSpec], *, max_tokens: int
-    ) -> tuple[ToolTurn, Usage]:
+        self, messages: Sequence[AgentMessage], tools: Sequence[ToolSpec], *, max_tokens: int,
+        allow_tools: bool = True,
+    ) -> tuple[ToolTurn, Usage]:  # fmt: skip
         self.requests.append((list(messages), [t.name for t in tools]))
         turn = self._turns.pop(0) if self._turns else ToolTurn(text="Done.")
         return turn, Usage(model=self._model, tokens_in=100, tokens_out=20)

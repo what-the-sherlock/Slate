@@ -56,6 +56,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/{action_id}/approve-and-send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Save an email draft and send it (needs a confirmation from /confirm) */
+        post: operations["approve_and_send_api_v1_actions__action_id__approve_and_send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/{action_id}/confirm": {
         parameters: {
             query?: never;
@@ -2720,6 +2737,12 @@ export interface components {
              */
             notices: string[];
         };
+        /** SentOut */
+        SentOut: {
+            draft: components["schemas"]["ActionOut"];
+            /** @description Null when the draft itself couldn't be saved */
+            send: components["schemas"]["ActionOut"] | null;
+        };
         /** SeriesOut */
         SeriesOut: {
             /**
@@ -3119,6 +3142,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_and_send_api_v1_actions__action_id__approve_and_send_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveActionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SentOut"];
                 };
             };
             /** @description Validation Error */

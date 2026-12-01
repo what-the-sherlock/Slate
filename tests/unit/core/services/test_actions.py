@@ -431,3 +431,101 @@ async def test_actions_a_revision_replaces_the_waiting_proposal() -> None:
     assert (await w.service.get(w.me, new)).status is Status.PROPOSED
     with pytest.raises(Conflict):
         await w.service.approve(w.me, Approval(aid, v, h))
+
+
+class Mail:
+    """A draft on its card, with the executors that save and send it."""
+
+    def __init__(self) -> None:
+        self.w = World()
+        self.saves = FakeExecutor(frozenset({ActionKind.GMAIL_DRAFT_CREATE}))
+        self.sends = FakeExecutor(frozenset({ActionKind.GMAIL_DRAFT_SEND}))
+        self.svc = ActionService(
+            self.w.store, [self.saves, self.sends], self.w.jobs, self.w.clock, SequentialIds(),
+            access=self.w.access, secret=b"k" * 32,
+        )  # fmt: skip
+        self.w.service = self.svc
+
+    async def draft(self) -> tuple[UUID, int, bytes]:
+        return await self.w.propose(
+            "gmail.draft.create",
+            payload={"to": ["john@acme.io"], "subject": "Re: x", "body": "Agreed."},
+            trusted_addresses=["john@acme.io"],
+        )
+
+    async def confirmed(self, aid: UUID, v: int, h: bytes) -> Approval:
+        token, wait = await self.svc.confirm(self.w.me, Approval(aid, v, h))
+        self.w.clock.advance(timedelta(seconds=wait))
+        return Approval(aid, v, h, token)
+
+
+async def test_actions_one_click_never_sends() -> None:
+    m = Mail()
+    aid, v, h = await m.draft()
+    with pytest.raises(Conflict, match="Confirm"):
+        await m.svc.approve_and_send(m.w.me, Approval(aid, v, h))
+    token, _ = await m.svc.confirm(m.w.me, Approval(aid, v, h))
+    with pytest.raises(Conflict, match="Undo"):
+        await m.svc.approve_and_send(m.w.me, Approval(aid, v, h, token))
+    assert (m.saves.calls, m.sends.calls) == (0, 0)
+
+
+async def test_actions_keep_as_draft_saves_and_can_still_be_sent_later() -> None:
+    m = Mail()
+    aid, v, h = await m.draft()
+    kept = await m.svc.approve(m.w.me, Approval(aid, v, h))
+    assert kept.status is Status.SUCCEEDED
+    assert m.sends.calls == 0
+    draft, send = await m.svc.approve_and_send(m.w.me, await m.confirmed(aid, v, h))
+    assert draft.id == aid
+    assert send is not None
+    assert send.status is Status.SUCCEEDED
+    assert (m.saves.calls, m.sends.calls) == (1, 1)
+
+
+async def test_actions_approve_and_send_saves_then_sends_once_even_if_repeated() -> None:
+    m = Mail()
+    aid, v, h = await m.draft()
+    approval = await m.confirmed(aid, v, h)
+    for _ in range(3):
+        _, send = await m.svc.approve_and_send(m.w.me, approval)
+        assert send is not None
+        assert send.status is Status.SUCCEEDED
+    assert (m.saves.calls, m.sends.calls) == (1, 1)
+
+
+async def test_actions_a_failed_send_keeps_the_draft_and_retries_only_the_send() -> None:
+    m = Mail()
+    aid, v, h = await m.draft()
+    m.sends.refuse = ConnectorError("no", retryable=False, connector="gmail")
+    draft, send = await m.svc.approve_and_send(m.w.me, await m.confirmed(aid, v, h))
+    assert draft.status is Status.SUCCEEDED
+    assert send is not None
+    assert send.status is Status.FAILED
+    m.sends.refuse = None
+    with pytest.raises(Conflict):
+        await m.svc.retry(m.w.me, send.id)  # sending again asks again
+    again = await m.confirmed(send.id, send.version, send.payload_hash)
+    done = await m.svc.retry(m.w.me, send.id, again.confirmation)
+    assert done.status is Status.SUCCEEDED
+    assert m.saves.calls == 1
+
+
+async def test_actions_a_draft_edited_after_confirming_is_not_sent() -> None:
+    m = Mail()
+    aid, v, h = await m.draft()
+    approval = await m.confirmed(aid, v, h)
+    await m.svc.edit(m.w.me, aid, v, {"body": "Something else."})
+    with pytest.raises(Conflict):
+        await m.svc.approve_and_send(m.w.me, approval)
+    assert (m.saves.calls, m.sends.calls) == (0, 0)
+
+
+async def test_actions_a_draft_that_cannot_be_saved_is_not_sent() -> None:
+    m = Mail()
+    aid, v, h = await m.draft()
+    m.saves.refuse = ConnectorError("no", retryable=False, connector="gmail")
+    draft, send = await m.svc.approve_and_send(m.w.me, await m.confirmed(aid, v, h))
+    assert draft.status is Status.FAILED
+    assert send is None
+    assert m.sends.calls == 0

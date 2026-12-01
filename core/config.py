@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     # The LLM selection step before answering (P1-4, ADR-0040): one extra small call per
     # question (~$0.0004). Off until the answer evals show it helps.
     chat_rerank: bool = False
+    # ADR-0048: every message goes to the conversation agent. Off: the fixed pipeline, with
+    # the agent only for requests. Turn on after the conversation evals.
+    chat_agent: bool = False
+    openai_agent_model: str | None = None  # default: openai_chat_model
     openai_embed_model: str = "text-embedding-3-small"
     embed_dims: int = Field(default=1024, gt=0)
     cf_account_id: str | None = None

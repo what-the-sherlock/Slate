@@ -78,6 +78,7 @@ uv run python -m evals.load               index the synthetic eval corpus (idemp
 uv run python -m evals.run --embedder none|openai|bge-m3   retrieval evals (none = keyword only, $0)
 uv run python -m evals.answers [--limit N] [--judge]   answer evals: abstention, citations, modes,
                                           cross-source; --judge adds faithfulness (PAID, ~$0.001/case)
+uv run python -m evals.conversations [--model gpt-4.1-mini] [--held]   conversation evals (PAID)
 uv run python scripts/diagnose_sources.py [--connector github]   read-only: why a source has no documents
 uv run python scripts/eval_table.py [--write]   README eval table from evals/results ($0)
 pnpm -C web install | dev | lint | typecheck | test | gen:api

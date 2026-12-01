@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import {
   actionKeys,
   cardState,
+  stringList,
   useAnswerQuestion,
   useApprovePlan,
   useSessionActions,
@@ -83,7 +84,7 @@ export function AgentPanel({
       <div className="flex flex-col gap-2.5">
         {actions.map((a, i) => (
           <div key={a.id} className="sl-stagger" style={{ animationDelay: `${Math.min(i, 7) * 30}ms` }}>
-            <ActionCard action={a} compact={actions.length > 2} onRevise={onRevise} />
+            <ActionCard action={a} compact={actions.length > 2} onRevise={onRevise} sent={actions.some((x) => x.kind === "gmail.draft.send" && x.payload?.draft_action_id === a.id && x.status !== "rejected")} />
           </div>
         ))}
         {waiting.map((id) => (
@@ -129,7 +130,7 @@ export function StepTrail({ steps, running }: { steps: StepEvent[]; running: boo
 /** Approve all: each step by its own version and hash, in order; stops at a failure. */
 function PlanBar({ actions }: { actions: ActionOut[] }) {
   const approve = useApprovePlan();
-  const ready = actions.filter((a) => cardState(a) === "pending" && a.risk !== "send");
+  const ready = actions.filter((a) => cardState(a) === "pending" && a.risk !== "send" && a.kind !== "gmail.draft.create" && !(a.kind === "calendar.event.create" && stringList(a.payload?.attendees).length));
   const done = actions.filter((a) => a.status === "succeeded").length;
   const planId = actions[0]?.plan_id;
   if (!planId) return null;

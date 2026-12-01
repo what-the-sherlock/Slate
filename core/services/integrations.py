@@ -124,6 +124,22 @@ class IntegrationService:
                 views.append(await self._legacy_view(identity, spec))
         return views
 
+    async def describe(self, identity: Identity) -> list[dict[str, object]]:
+        """Connected apps and the write permissions granted (no account labels or tokens)."""
+        out: list[dict[str, object]] = []
+        for v in await self.catalog(identity):
+            if v.state not in (IntegrationState.CONNECTED, IntegrationState.NEEDS_RECONNECT):
+                continue
+            granted = [s for c in v.connections for s in c.scopes]
+            out.append({
+                "app": v.spec.name, "state": v.state.value,
+                "may": [c.label for k, c in v.spec.capabilities.items()
+                        if has_capability(v.spec, granted, k)],
+                "can_be_allowed_to": [c.label for k, c in v.spec.capabilities.items()
+                                      if not has_capability(v.spec, granted, k)],
+            })  # fmt: skip
+        return out
+
     async def _oauth_view(
         self, identity: Identity, spec: ProviderSpec, mine: list[Connection]
     ) -> IntegrationView:

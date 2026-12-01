@@ -210,6 +210,10 @@ export function ChatView() {
         setDate("any");
         setFrom("");
       },
+      onSuggest: (message: string) => {
+        scrollToBottom("smooth");
+        void chatStore.ask(key, message, options(key));
+      },
       sessionId: thread?.sessionId ?? urlSession ?? null,
       onAnswer: (answer) => {
         // The choice is the user's next message, so the agent continues with it (ADR-0046).

@@ -110,3 +110,7 @@ The free retrieval run (`evals.run`) also reports `answer_gate`: the lowest best
 4. **Decision:** OpenAI stays the `present` generation; BGE-M3 is not flipped. If a public-scoped generation is ever served, the fix is to fuse the vector lane only over documents it covers (or run private data keyword + OpenAI), and re-run this table first.
 
 The keyword rows were measured by `tests/integration/evals/test_eval_corpus_pg.py` (real Neon, same harness, fake vectors so no API cost). Replace the pending rows with `evals.run` output.
+
+## Conversation evals (ADR-0048, paid)
+
+`uv run python -m evals.conversations --model <name> [--held]` runs `evals/conversations.txt`: messages as people type them. Grading is mechanical (kind of outcome, cited document, recipients, dead ends). Tune on `dev` only. `held` is run once per candidate; reading it while tuning defeats its purpose.

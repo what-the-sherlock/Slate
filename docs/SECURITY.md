@@ -114,6 +114,7 @@ This is a personal project that indexes **private mail and code**, and anyone ca
   - Actions are personal (workspace and user in every query). Approval binds to the version and payload hash and is claimed by one compare-and-set; writes are sent once, and a retry first looks for the earlier write.
   - The model never vouches for a recipient. Trusted addresses come from the user's words, the replied-to thread's live headers, Linear members, or a person the user named. Others are removed and offered unticked.
   - `find` must raise on any error except "not found": reporting a lost write as "not applied" would allow a duplicate.
+  - With the conversation agent (ADR-0048) model output still can't act: tools read or create proposals. Replies are checked before they are shown, and a clicked button Slate wrote never makes its address trusted.
   - Sending needs a server-signed confirmation bound to the user, version and hash, refused before the 10 s Undo window and after two minutes. Hidden fields can't be edited.
   - "My issues" matches only sources the asker connected, so a shared Linear source never answers with a colleague's work; counts come from the same ACL-filtered statement as the rows.
   - Accepted: Gmail has no idempotency key, so duplicate detection relies on Gmail keeping our Message-ID (not yet verified against Gmail).

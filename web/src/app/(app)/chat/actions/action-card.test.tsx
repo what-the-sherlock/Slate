@@ -164,18 +164,72 @@ describe("ActionCard", () => {
     expect(calls[0]!.body).toEqual({ version: 3, changes: { title: "Ship it" } });
   });
 
-  it("sends only after the server confirms, and Undo stops it before anything is approved", async () => {
-    const calls = mockApi((path) => json(path.endsWith("/confirm") ? { confirmation: "tok", wait_s: 10 } : action({ status: "succeeded" })));
-    render(wrap(action({ kind: "gmail.draft.send", risk: "send", payload: { draft_action_id: "d1", to: ["john@acme.io"], subject: "Re: x" } })));
-    fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    const confirm = screen.getAllByRole("button", { name: "Send" }).at(-1)!;
-    expect(confirm).toBeDisabled();
-    fireEvent.change(screen.getByRole("textbox", { name: "Recipient count" }), { target: { value: "1" } });
-    fireEvent.click(confirm);
+  const DRAFT = { kind: "gmail.draft.create", payload: { to: ["john@acme.io"], cc: ["priya@acme.io"], subject: "Re: x", body: "Agreed." } } as const;
+
+  it("keeps a draft with one click and sends nothing", async () => {
+    const calls = mockApi(() => json(action({ ...DRAFT, status: "succeeded" })));
+    render(wrap(action(DRAFT)));
+    fireEvent.click(screen.getByRole("button", { name: "Keep as draft" }));
+    await waitFor(() => expect(calls.map((c) => c.path)).toEqual(["/api/v1/actions/a1/approve"]));
+  });
+
+  it("asks twice before sending: one click sends nothing", () => {
+    const calls = mockApi(() => json({}));
+    render(wrap(action(DRAFT)));
+    fireEvent.click(screen.getByRole("button", { name: "Approve and send" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("To john@acme.io, cc priya@acme.io");
+    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("can be undone after the second click", async () => {
+    const calls = mockApi(() => json({ confirmation: "tok", wait_s: 10 }));
+    render(wrap(action(DRAFT)));
+    fireEvent.click(screen.getByRole("button", { name: "Approve and send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send it" }));
     await screen.findByText(`Sending in ${UNDO_SECONDS + 1} s`);
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await act(async () => new Promise((r) => setTimeout(r, 1200)));
     expect(calls.map((c) => c.path)).toEqual(["/api/v1/actions/a1/confirm"]);
+  });
+
+  it("sends after the wait, with the server's confirmation", async () => {
+    const calls = mockApi((path) => json(path.endsWith("/confirm") ? { confirmation: "tok", wait_s: 0 } : { draft: action({ ...DRAFT, status: "succeeded" }), send: action({ kind: "gmail.draft.send", status: "succeeded" }) }));
+    render(wrap(action(DRAFT)));
+    fireEvent.click(screen.getByRole("button", { name: "Approve and send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, send it" }));
+    await waitFor(() => expect(calls.at(-1)!.path).toBe("/api/v1/actions/a1/approve-and-send"), { timeout: 3000 });
+    expect(calls.at(-1)!.body).toEqual({ version: 3, payload_hash: HASH, confirmation: "tok" });
+  });
+
+  it("offers Send on a kept draft until it has been sent", () => {
+    const kept = action({ ...DRAFT, status: "succeeded", result: { external_id: "r1", url: null, summary: "Draft saved in Gmail" } });
+    const { unmount } = render(wrap(kept));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    unmount();
+    render(
+      <QueryClientProvider client={makeQueryClient()}>
+        <TooltipProvider>
+          <ActionCard action={kept} sent />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  });
+
+  it("asks before inviting guests, and can create without inviting", async () => {
+    const event = { kind: "calendar.event.create", payload: { title: "Sync", start: "2026-12-08T10:00:00Z", end: "2026-12-08T10:30:00Z", time_zone: "UTC", attendees: ["x@y.z"] } } as const;
+    const calls = mockApi(() => json(action({ ...event, version: 4 })));
+    render(wrap(action(event)));
+    fireEvent.click(screen.getByRole("button", { name: "Create and invite" }));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("x@y.z");
+    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create without inviting" }));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[0]!.body).toEqual({ version: 3, changes: { send_updates: "none" } });
+    expect(calls[1]!.body).toEqual({ version: 4, payload_hash: HASH });
   });
 
   it("shows old and new values of a change", () => {

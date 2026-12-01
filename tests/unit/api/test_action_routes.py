@@ -63,7 +63,7 @@ async def test_actions_need_csrf(
 ) -> None:  # fmt: skip
     sign_up(client, mailer)
     a = await propose(client, agent_actions)
-    for path in ("approve", "reject", "retry", "send", "confirm"):
+    for path in ("approve", "reject", "retry", "send", "confirm", "approve-and-send"):
         r = client.post(f"/api/v1/actions/{a['id']}/{path}", json=body(a))
         assert r.status_code == 403, path
     assert client.patch(f"/api/v1/actions/{a['id']}", json={}).status_code == 403
@@ -91,7 +91,7 @@ async def test_actions_of_another_account_do_not_exist(
         headers = sign_up(other, mailer, email="eve@acme.dev", name="Eve")
         assert other.get("/api/v1/actions").json() == []
         assert other.get(f"/api/v1/actions/{a['id']}").status_code == 404
-        for path in ("approve", "reject", "retry", "send", "confirm"):
+        for path in ("approve", "reject", "retry", "send", "confirm", "approve-and-send"):
             r = other.post(f"/api/v1/actions/{a['id']}/{path}", json=body(a), headers=headers)
             assert r.status_code == 404, path
         r = other.post(f"/api/v1/plans/{a['plan_id']}/cancel", headers=headers)

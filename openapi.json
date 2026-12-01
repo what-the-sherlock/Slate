@@ -3651,6 +3651,30 @@
         "title": "SearchOut",
         "type": "object"
       },
+      "SentOut": {
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/ActionOut"
+          },
+          "send": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActionOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the draft itself couldn't be saved"
+          }
+        },
+        "required": [
+          "draft",
+          "send"
+        ],
+        "title": "SentOut",
+        "type": "object"
+      },
       "SeriesOut": {
         "properties": {
           "bucket": {
@@ -4452,6 +4476,59 @@
           }
         },
         "summary": "Approve and execute exactly this version, once",
+        "tags": [
+          "actions"
+        ]
+      }
+    },
+    "/api/v1/actions/{action_id}/approve-and-send": {
+      "post": {
+        "operationId": "approve_and_send_api_v1_actions__action_id__approve_and_send_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save an email draft and send it (needs a confirmation from /confirm)",
         "tags": [
           "actions"
         ]

@@ -176,10 +176,13 @@ def answer_service(
     chat = OpenAIChatModel(key, model=model_name)
     agent = (
         AgentService(
-            OpenAIToolModel(key, model=model_name), actions, search_service(settings, uow),
+            OpenAIToolModel(key, model=settings.openai_agent_model or model_name),
+            actions, search_service(settings, uow),
             PostgresChatStore(uow), PostgresUsageLedger(uow, owner_email=settings.owner_email),
             SystemClock(), limits=spend_limits(settings), live=live_tools(access),
             replies=GmailReplyContext(access) if isinstance(access, IntegrationService) else None,
+            apps=access if isinstance(access, IntegrationService) else None,
+            freshness=freshness,
         )
         if actions is not None
         else None
@@ -199,6 +202,7 @@ def answer_service(
         attachment_jobs=attachment_jobs(settings, uow, access),
         trigger=trigger,
         agent=agent,
+        converse=settings.chat_agent,
     )
 
 

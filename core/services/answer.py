@@ -217,7 +217,7 @@ AnswerEvent = Meta | SourcesFound | Token | Cited | Done | Step | Proposed | Ask
 
 @dataclass(frozen=True, slots=True)
 class Handover:
-    """The agent had nothing to prepare: answer the question normally instead."""
+    """The agent couldn't run (model or provider down): use the fixed pipeline instead."""
 
 
 class Agent(Protocol):
@@ -234,6 +234,8 @@ class Agent(Protocol):
         now: datetime,
         zone_name: str,
         answering: UUID | None = None,
+        filters: SearchFilters | None = None,
+        anchor: Sequence[DocumentId] = (),
     ) -> AsyncIterator[AnswerEvent | Handover]: ...
 
 
@@ -267,7 +269,9 @@ class AnswerService:
         attachment_jobs: AttachmentJobs | None = None,
         trigger: WorkerTrigger | None = None,
         agent: Agent | None = None,
+        converse: bool = False,
     ) -> None:
+        self._converse = converse  # ADR-0048: every message goes to the agent
         self._agent = agent  # ADR-0046: None keeps every turn on the answer path
         # ADR-0043: each is optional; without one, that step is skipped (never an error).
         self._freshness = freshness
@@ -351,11 +355,11 @@ class AnswerService:
         history, anchor = await self._history(identity, sid, exclude=user_msg)
 
         handed_over = False
-        if self._agent is not None and answering is not None:
+        if self._agent is not None and (self._converse or answering is not None):
             # The user answered the agent's question: the agent continues (ADR-0046).
             async for ev in self._agent.run(
                 identity, sid, user_msg, question, history, now=now, zone_name=str(zone),
-                answering=answering,
+                answering=answering, filters=filters, anchor=anchor,
             ):  # fmt: skip
                 if isinstance(ev, Handover):
                     handed_over = True
@@ -377,8 +381,9 @@ class AnswerService:
         if plan.intent == "act" and self._agent is not None and not handed_over:
             log.info("answer.routed", mode="agent")
             async for ev in self._agent.run(
-                identity, sid, user_msg, question, history, now=now, zone_name=str(zone)
-            ):
+                identity, sid, user_msg, question, history, now=now, zone_name=str(zone),
+                filters=filters, anchor=anchor,
+            ):  # fmt: skip
                 if isinstance(ev, Handover):
                     handed_over = True
                     break
@@ -655,7 +660,10 @@ class AnswerService:
             for m in await self._chats.messages(
                 identity.workspace_id, identity.user_id, sid, limit=MAX_HISTORY_TURNS + 1
             )
-            if m.id != exclude and m.role is not Role.SYSTEM
+            if m.id != exclude
+            and m.role is not Role.SYSTEM
+            # A failed answer is not something Slate said: replayed, the model repeats it.
+            and not (m.abstained or m.content.strip() == INSUFFICIENT_EVIDENCE)
         ]
         history = [ChatMessage(m.role, m.content) for m in stored][-MAX_HISTORY_TURNS:]
         last_answer = next((m for m in reversed(stored) if m.role is Role.ASSISTANT), None)
@@ -965,6 +973,8 @@ class AnswerService:
         model: str | None,
     ) -> Done:
         latency = _ms(started)
+        closest = distinct_documents(sources)[:CLOSEST_SHOWN]
+        offers = did_you_mean(closest)
         msg_id = await self._chats.add_message(
             identity.workspace_id,
             identity.user_id,
@@ -974,11 +984,13 @@ class AnswerService:
                 INSUFFICIENT_EVIDENCE,
                 parent_id=user_msg,
                 model=model,
-                usage={"abstained": True},
+                usage={"abstained": True, "followups": list(offers)},
                 latency_ms=latency,
             ),
         )
-        return Done(msg_id, True, model, latency, closest=sources[:CLOSEST_SHOWN], notices=notices)
+        return Done(
+            msg_id, True, model, latency, closest=closest, notices=notices, followups=offers
+        )
 
     def _estimate(self, tokens_in: int, parts: Sequence[str]) -> Usage:
         """Usage for a stream that ended without the provider's report."""
@@ -1007,6 +1019,19 @@ def chat_price(model: str, tokens_in: int, tokens_out: int) -> Decimal:
 
 def owner_at_home(identity: Identity) -> bool:
     return _owner_at_home(identity)
+
+
+def distinct_documents(sources: Sequence[Source]) -> tuple[Source, ...]:
+    """One source per document, in order: three passages of one email are one suggestion."""
+    seen: dict[DocumentId, Source] = {}
+    for s in sources:
+        seen.setdefault(s.passage.document_id, s)
+    return tuple(seen.values())
+
+
+def did_you_mean(closest: Sequence[Source]) -> tuple[str, ...]:
+    """Messages the user may have meant, from what was found closest."""
+    return tuple(f'What does "{s.passage.title[:80]}" say?' for s in closest if s.passage.title)
 
 
 def _price(model: str, tokens_in: int, tokens_out: int) -> Decimal:

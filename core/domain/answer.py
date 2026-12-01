@@ -72,7 +72,9 @@ mix in outside knowledge.
 like [1] or [2][3]. Only cite numbers that appear in the sources block.
 3. If the sources answer only part of the question, answer that part with citations and \
 say briefly what they don't cover. Don't hold back an answer because it is incomplete.
-4. If the sources contain nothing that answers the question:
+4. If sources are related but don't settle the question (it asks for a judgement such as \
+"important", or they cover part of it), share what they say with citations, label the \
+judgement as yours, and say what is missing. Only if no source is related at all:
 {_GENERAL_OR_ABSTAIN}
 5. For questions about recent activity or a period ("latest", "this week", "what's \
 new"), use the dates: lead with the newest items, say when each happened, and leave out \

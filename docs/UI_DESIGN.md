@@ -951,3 +951,4 @@ Recorded for a future dark theme so nobody has to re-extract them. Answerline's 
 - A change shows old (struck through) → new. Facts found in no source use `--mark`. Recipients found only in message text are offered, never added.
 - **Motion additions to §2.7:** card border morph 200 ms, success check draw 300 ms, undo bar, stagger-in for steps and cards. Reduced motion keeps opacity only; the countdown is also text.
 - Keys: 1-9 choose, Enter continues, Esc skips; ⌘/Ctrl+Enter approves inside a card, never for sending.
+- **Superseded 2026-12-01 (ADR-0048, owner):** no Approvals page or sidebar item. A draft card has Approve and send, Keep as draft, Edit, Discard; sending opens a second confirmation that names the recipients, then a 10 s Undo. Suggestions under a reply **send** when clicked (they used to fill the composer). "Not enough evidence" is now "I couldn't answer that from what I found", with "Did you mean" suggestions.

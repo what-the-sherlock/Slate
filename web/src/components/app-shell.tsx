@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import { Activity, Blocks, ChevronsLeft, House, ListChecks, LogOut, Menu, MessageSquare, Plug, Search, ShieldCheck, SquarePen, Users, X, type LucideIcon } from "lucide-react";
+import { Activity, Blocks, ChevronsLeft, House, LogOut, Menu, MessageSquare, Plug, Search, ShieldCheck, SquarePen, Users, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -9,15 +9,13 @@ import { Logo } from "@/components/brand";
 import { Button, Spinner } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { WorkspaceSwitcher } from "@/components/workspace-switcher";
-import { usePendingActions } from "@/lib/api/actions";
 import { useMe, useSignOut, type Me } from "@/lib/api/hooks";
 
-type NavItem = { href: string; label: string; icon: LucideIcon; count?: number };
+type NavItem = { href: string; label: string; icon: LucideIcon };
 
 const NAV: readonly NavItem[] = [
   { href: "/home", label: "Home", icon: House },
   { href: "/chat", label: "Chat", icon: MessageSquare },
-  { href: "/actions", label: "Approvals", icon: ListChecks },
   { href: "/search", label: "Search", icon: Search },
   { href: "/sources", label: "Sources", icon: Plug },
   { href: "/integrations", label: "Integrations", icon: Blocks },
@@ -149,8 +147,6 @@ function SidebarContent({
 }) {
   const pathname = usePathname();
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
-  // Pending approvals (ADR-0046): fetched on focus, never polled.
-  const pending = usePendingActions().data?.filter((a) => a.status === "proposed").length ?? 0;
 
   return (
     <nav className="flex h-full flex-col" aria-label="Main">
@@ -168,7 +164,7 @@ function SidebarContent({
         <NavLink href="/chat" label="New chat" icon={SquarePen} collapsed={collapsed} onNavigate={onNavigate} emphasis />
         <div className="-mx-2 my-3 h-px bg-border" />
         {NAV.map((item) => (
-          <NavLink key={item.href} {...item} count={item.href === "/actions" ? pending : undefined} active={isActive(item.href)} collapsed={collapsed} onNavigate={onNavigate} />
+          <NavLink key={item.href} {...item} active={isActive(item.href)} collapsed={collapsed} onNavigate={onNavigate} />
         ))}
       </div>
 
@@ -207,15 +203,13 @@ function NavLink({
   collapsed,
   emphasis = false,
   onNavigate,
-  count,
 }: NavItem & { active?: boolean; collapsed: boolean; emphasis?: boolean; onNavigate?: () => void }) {
-  const badge = count ? (count > 9 ? "9+" : String(count)) : null;
   return (
     <Link
       href={href}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
-      aria-label={collapsed || badge ? `${label}${badge ? `, ${count} waiting` : ""}` : undefined}
+      aria-label={collapsed ? label : undefined}
       title={collapsed ? label : undefined}
       className={cn(
         "flex w-full items-center rounded-sm text-caption transition-colors duration-150",
@@ -227,16 +221,8 @@ function NavLink({
             : "text-fg-muted hover:bg-muted hover:text-fg",
       )}
     >
-      <span className="relative inline-flex">
-        <Icon className="size-[15px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
-        {badge && collapsed ? <span aria-hidden="true" className="absolute -top-1 -right-1 size-2 rounded-full bg-brand" /> : null}
-      </span>
+      <Icon className="size-[15px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
       {collapsed ? null : <span className="truncate">{label}</span>}
-      {badge && !collapsed ? (
-        <span aria-hidden="true" className="ml-auto inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold text-white tabular-nums animate-in zoom-in-75 duration-200 motion-reduce:animate-none">
-          {badge}
-        </span>
-      ) : null}
     </Link>
   );
 }

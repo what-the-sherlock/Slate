@@ -415,9 +415,11 @@ class ActionService:
         action = await self.get(identity, approval.action_id)
         now = self._clock.now()
         reason = action.approvable(now)
-        if action.status is not Status.FAILED and reason is not None:
+        draft = action.kind is ActionKind.GMAIL_DRAFT_CREATE  # "approve and send"
+        saved = draft and action.status is Status.SUCCEEDED
+        if action.status is not Status.FAILED and not saved and reason is not None:
             raise Conflict(f"This can't be approved: {reason}")
-        if action.risk is not RiskTier.SEND:
+        if action.risk is not RiskTier.SEND and not draft:
             raise Conflict("Only sending needs this step.")
         if action.version != approval.version or action.payload_hash != approval.payload_hash:
             raise Conflict("This proposal changed. Review it again before sending.")
@@ -428,9 +430,36 @@ class ActionService:
         )  # fmt: skip
         return token, int(SEND_WAIT.total_seconds())
 
+    async def approve_and_send(
+        self, identity: Identity, approval: Approval
+    ) -> tuple[Action, Action | None]:
+        """Save this draft (unless it is saved already), then send that saved draft: two
+        recorded actions, each claimed once. Needs the confirmation of ``confirm`` for
+        exactly this version. If saving works and sending doesn't, the draft stays saved
+        and only the send can be tried again."""
+        draft = await self.get(identity, approval.action_id)
+        if draft.kind is not ActionKind.GMAIL_DRAFT_CREATE:
+            raise Conflict("Only an email draft can be approved and sent.")
+        if draft.version != approval.version or draft.payload_hash != approval.payload_hash:
+            raise Conflict("This proposal changed. Review it again before sending.")
+        self._check_token(identity, draft, approval.confirmation)
+        draft = await self.approve(
+            identity, Approval(draft.id, approval.version, approval.payload_hash)
+        )
+        if draft.status is not Status.SUCCEEDED:
+            return draft, None
+        send = await self.propose_send(identity, draft.id)
+        if send.status is Status.PROPOSED:
+            send = await self._approve(
+                identity, Approval(send.id, send.version, send.payload_hash), confirmed=True
+            )
+        return draft, send
+
     def _check_confirmed(self, identity: Identity, action: Action, token: str | None) -> None:
-        if action.risk is not RiskTier.SEND:
-            return
+        if action.risk is RiskTier.SEND:
+            self._check_token(identity, action, token)
+
+    def _check_token(self, identity: Identity, action: Action, token: str | None) -> None:
         now = self._clock.now()
         try:
             claims = verify(token or "", secret=self._secret, purpose=CONFIRM_PURPOSE, now=now)
@@ -444,6 +473,9 @@ class ActionService:
 
     async def approve(self, identity: Identity, approval: Approval) -> Action:
         """Execute exactly what the user saw, once. Returns the action's final state."""
+        return await self._approve(identity, approval, confirmed=False)
+
+    async def _approve(self, identity: Identity, approval: Approval, *, confirmed: bool) -> Action:
         action = await self.get(identity, approval.action_id)
         if action.status in (Status.EXECUTING, Status.SUCCEEDED, Status.UNKNOWN):
             return action  # a double click: report, never run twice
@@ -453,7 +485,8 @@ class ActionService:
             raise Conflict(f"This can't be approved: {reason}")
         if action.version != approval.version or action.payload_hash != approval.payload_hash:
             raise Conflict("This proposal changed. Review it again before approving.")
-        self._check_confirmed(identity, action, approval.confirmation)
+        if not confirmed:
+            self._check_confirmed(identity, action, approval.confirmation)
         await self._check_dependencies(identity, action)
         await self._spend(identity, action)
         connection_id, token = await self._token(identity, action)
