@@ -5,42 +5,42 @@ description = "Permission-aware knowledge assistant with hybrid search and cited
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "fastapi>=0.115",
+    "fastapi>=0.168.3",
     "pydantic>=2.9",
-    "pydantic-settings>=2.6",
+    "pydantic-settings>=2.16.4",
     "sqlalchemy[asyncio]>=2.0.36",
     "psycopg[binary]>=3.2",
     "pgvector>=0.3",
     "alembic>=1.14",
     "structlog>=24.4",
-    "httpx>=0.28",
+    "httpx>=0.29.0",
     "tenacity>=9.0",
     "sse-starlette>=2.1",
-    "uvicorn>=0.32",
+    "uvicorn>=0.58.0",
     "argon2-cffi>=23.1",
-    "boto3>=1.35",
+    "boto3>=1.45.5",
     "pypdfium2>=4.30",
     "python-docx>=1.1",
-    "markdown-it-py>=3.0",
+    "markdown-it-py>=4.4.0",
     "beautifulsoup4>=4.12",
     "tiktoken>=0.8",
-    "openai>=1.55",
+    "openai>=3.74.1",
     "cryptography>=43",
 ]
 
 [dependency-groups]
 dev = [
-    "ruff>=0.8",
+    "ruff>=0.17.8",
     "pyright>=1.1.390",
-    "import-linter>=2.1",
+    "import-linter>=2.18",
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "pytest-socket>=0.7",
-    "hypothesis>=6.120",
+    "hypothesis>=6.177.1",
     "pip-audit>=2.7",
     "pre-commit>=4.0",
     "boto3-stubs[s3]>=1.35",
-    "pyyaml>=6.0.4",
+    "pyyaml>=6.0.5",
     "types-pyyaml>=6.0.12.20261122",
 ]
 
